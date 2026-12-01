@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { formatMuscleGroupLabel } from '../constants/muscleGroups';
+import { formatMuscleGroupLabels } from '../constants/muscleGroups';
 
 export interface SummaryCardProps {
   dateStr: string;
@@ -10,9 +10,7 @@ export interface SummaryCardProps {
 }
 
 export default function SummaryCard({ dateStr, muscles = [], resumo }: SummaryCardProps) {
-  const formattedMuscles = muscles
-    .map(formatMuscleGroupLabel)
-    .join(', ');
+  const validLabels = formatMuscleGroupLabels(muscles);
 
   return (
     <View style={styles.card}>
@@ -21,9 +19,9 @@ export default function SummaryCard({ dateStr, muscles = [], resumo }: SummaryCa
           <View style={styles.circle} />
           <Text style={styles.title}>{dateStr}</Text>
         </View>
-        {muscles.length > 0 && (
+        {validLabels.length > 0 && (
           <View style={styles.badge}>
-            <Text style={styles.badgeText}>{formattedMuscles}</Text>
+            <Text style={styles.badgeText}>{validLabels.join(', ')}</Text>
           </View>
         )}
       </View>
@@ -74,12 +72,15 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     paddingHorizontal: 8,
     borderRadius: 4,
+    flexShrink: 1,
+    maxWidth: '100%',
   },
   badgeText: {
     fontSize: 10,
     fontWeight: '600',
     color: '#1E40AF',
     textTransform: 'uppercase',
+    flexShrink: 1,
   },
   desc: {
     fontSize: 13,

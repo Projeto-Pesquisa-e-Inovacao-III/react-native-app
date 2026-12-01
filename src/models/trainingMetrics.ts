@@ -1,19 +1,37 @@
 export type MuscleGroupKey =
-  | 'PEITO'
-  | 'COSTAS'
-  | 'TRAPEZIO'
+  | 'ABDOMINALS'
+  | 'ABDUCTORS'
+  | 'ADDUCTORS'
+  | 'ANKLE_STABILIZERS'
   | 'BICEPS'
-  | 'TRICEPS'
-  | 'ANTEBRACO'
-  | 'OMBRO'
-  | 'ABDOMEN'
+  | 'BRACHIALIS'
+  | 'CALVES'
+  | 'DELTOIDS'
+  | 'GLUTES'
+  | 'GRIP_MUSCLES'
+  | 'HAMSTRINGS'
+  | 'HIP_FLEXORS'
+  | 'LATISSIMUS_DORSI'
+  | 'LEVATOR_SCAPULAE'
+  | 'LOWER_ABS'
+  | 'LOWER_BACK'
+  | 'OBLIQUES'
+  | 'PECTORALS'
   | 'QUADRICEPS'
-  | 'POSTERIOR'
-  | 'GLUTEO'
-  | 'PANTURRILHA';
+  | 'REAR_DELTOIDS'
+  | 'RHOMBOIDS'
+  | 'ROTATOR_CUFF'
+  | 'SERRATUS_ANTERIOR'
+  | 'SOLEUS'
+  | 'STERNOCLEIDOMASTOID'
+  | 'TRAPEZIUS'
+  | 'TRICEPS'
+  | 'UPPER_CHEST'
+  | 'WRIST_EXTENSORS'
+  | 'WRIST_FLEXORS';
 
 export type MuscleDistributionItem = {
-  grupoMuscular: MuscleGroupKey;
+  grupoMuscular: MuscleGroupKey | string;
   quantidade: number;
   percentual: number;
 };
@@ -28,4 +46,3 @@ export type StudentTrainingMetrics = {
   maxTreinosGrupo: number;
   distribuicaoMuscular: MuscleDistributionItem[];
 };
-

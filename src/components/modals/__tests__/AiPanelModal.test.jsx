@@ -40,7 +40,7 @@ Nível de intensidade
 Alta
 
 Grupos musculares principais
-QUADRICEPS, POSTERIOR, GLUTEO, ABDOMEN
+QUADRICEPS, HAMSTRINGS, GLUTES, ABDOMINALS
 
 Exercícios
 1. Agachamento livre - 4 x 15
@@ -92,7 +92,7 @@ Cuidados
         frequenciaSemanal: 1.9,
         maxTreinosGrupo: 8,
         distribuicaoMuscular: [
-          { grupoMuscular: "PEITO", quantidade: 8, percentual: 33.3 },
+          { grupoMuscular: "PECTORALS", quantidade: 8, percentual: 33.3 },
         ],
       },
     });

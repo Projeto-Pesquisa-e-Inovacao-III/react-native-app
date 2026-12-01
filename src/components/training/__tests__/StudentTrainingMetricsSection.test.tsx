@@ -26,7 +26,7 @@ const mockMetrics = {
   frequenciaSemanal: 2.3,
   maxTreinosGrupo: 10,
   distribuicaoMuscular: [
-    { grupoMuscular: 'PEITO' as const, quantidade: 10, percentual: 33.3 },
+    { grupoMuscular: 'PECTORALS' as const, quantidade: 10, percentual: 33.3 },
   ],
 };
 

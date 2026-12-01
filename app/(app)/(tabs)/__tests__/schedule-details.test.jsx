@@ -51,7 +51,7 @@ jest.mock("../../../../src/components/modals/ConcludeAppointmentModal", () => {
       Pressable,
       {
         accessibilityRole: "button",
-        onPress: () => onSubmit({ resumo: "Resumo", grupoMuscular: ["Peito"] }),
+        onPress: () => onSubmit({ resumo: "Resumo", grupoMuscular: ["PECTORALS"] }),
       },
       React.createElement(Text, null, "Confirmar conclusão")
     );
@@ -293,7 +293,7 @@ describe("ScheduleDetailsScreen", () => {
     await waitFor(() => {
       expect(concludeAppointment).toHaveBeenCalledWith(4, {
         resumo: "Resumo",
-        grupoMuscular: ["Peito"],
+        grupoMuscular: ["PECTORALS"],
       });
       expect(screen.getByText(/Agendamento Concluído/)).toBeOnTheScreen();
     });

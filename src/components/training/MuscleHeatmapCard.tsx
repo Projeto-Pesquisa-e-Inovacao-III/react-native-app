@@ -4,15 +4,18 @@ import Body from 'react-native-body-highlighter';
 import type { ExtendedBodyPart, Slug } from 'react-native-body-highlighter';
 
 import type { MuscleDistributionItem, MuscleGroupKey } from '@models/trainingMetrics';
-import { MUSCLE_GROUP_LABELS } from '@constants/muscleGroups';
+import {
+  MUSCLE_GROUP_LABELS,
+  normalizeMuscleGroupKey,
+} from '@constants/muscleGroups';
 
 // ─── Heat level calculation ──────────────────────────────────────────
 export function getHeatLevel(
   quantidade: number,
-  maxTreinosGrupo: number,
+  maxSlugTotal: number,
 ): 0 | 1 | 2 | 3 | 4 {
-  if (quantidade <= 0 || maxTreinosGrupo <= 0) return 0;
-  const ratio = quantidade / maxTreinosGrupo;
+  if (quantidade <= 0 || maxSlugTotal <= 0) return 0;
+  const ratio = quantidade / maxSlugTotal;
   if (ratio <= 0.25) return 1;
   if (ratio <= 0.5) return 2;
   if (ratio <= 0.75) return 3;
@@ -27,39 +30,78 @@ export const HEAT_COLORS = [
   '#DC2626', // 4 - max
 ] as const;
 
-// ─── Muscle group → body-highlighter slugs mapping ───────────────────
+// ─── Muscle group → body-highlighter slug mapping (N:1) ──────────────
 export const MUSCLE_GROUP_TO_SLUGS: Record<MuscleGroupKey, Slug[]> = {
-  PEITO: ['chest'],
-  COSTAS: ['upper-back', 'lower-back'],
-  TRAPEZIO: ['trapezius'],
+  ABDOMINALS: ['abs'],
+  ABDUCTORS: ['gluteal'],
+  ADDUCTORS: ['adductors'],
+  ANKLE_STABILIZERS: ['ankles'],
   BICEPS: ['biceps'],
-  TRICEPS: ['triceps'],
-  ANTEBRACO: ['forearm'],
-  OMBRO: ['deltoids'],
-  ABDOMEN: ['abs', 'obliques'],
+  BRACHIALIS: ['biceps'],
+  CALVES: ['calves'],
+  DELTOIDS: ['deltoids'],
+  GLUTES: ['gluteal'],
+  GRIP_MUSCLES: ['forearm', 'hands'],
+  HAMSTRINGS: ['hamstring'],
+  HIP_FLEXORS: [],
+  LATISSIMUS_DORSI: ['upper-back'],
+  LEVATOR_SCAPULAE: ['trapezius'],
+  LOWER_ABS: ['abs'],
+  LOWER_BACK: ['lower-back'],
+  OBLIQUES: ['obliques'],
+  PECTORALS: ['chest'],
   QUADRICEPS: ['quadriceps'],
-  POSTERIOR: ['hamstring'],
-  GLUTEO: ['gluteal'],
-  PANTURRILHA: ['calves'],
+  REAR_DELTOIDS: ['deltoids'],
+  RHOMBOIDS: ['upper-back'],
+  ROTATOR_CUFF: ['deltoids'],
+  SERRATUS_ANTERIOR: ['obliques'],
+  SOLEUS: ['calves'],
+  STERNOCLEIDOMASTOID: ['neck'],
+  TRAPEZIUS: ['trapezius'],
+  TRICEPS: ['triceps'],
+  UPPER_CHEST: ['chest'],
+  WRIST_EXTENSORS: ['forearm'],
+  WRIST_FLEXORS: ['forearm'],
 };
 
-// Inverse mapping: slug → MuscleGroupKey
-export const SLUG_TO_MUSCLE_GROUP: Record<string, MuscleGroupKey> = {};
-for (const [group, slugs] of Object.entries(MUSCLE_GROUP_TO_SLUGS)) {
+// ─── Inverse mapping: slug → MuscleGroupKey[] (derived) ──────────────
+export const SLUG_TO_MUSCLE_GROUPS: Partial<Record<Slug, MuscleGroupKey[]>> = {};
+for (const [group, slugs] of Object.entries(MUSCLE_GROUP_TO_SLUGS) as [MuscleGroupKey, Slug[]][]) {
   for (const slug of slugs) {
-    SLUG_TO_MUSCLE_GROUP[slug] = group as MuscleGroupKey;
+    if (!SLUG_TO_MUSCLE_GROUPS[slug]) {
+      SLUG_TO_MUSCLE_GROUPS[slug] = [];
+    }
+    SLUG_TO_MUSCLE_GROUPS[slug]!.push(group);
   }
 }
+
+// ─── Region labels for tooltip header ────────────────────────────────
+export const SLUG_REGION_LABELS: Partial<Record<Slug, string>> = {
+  abs: 'Abdômen',
+  adductors: 'Adutores',
+  ankles: 'Tornozelos',
+  biceps: 'Bíceps',
+  calves: 'Panturrilhas',
+  chest: 'Peitoral',
+  deltoids: 'Ombros',
+  forearm: 'Antebraços',
+  gluteal: 'Glúteos e Abdutores',
+  hamstring: 'Posterior de coxa',
+  hands: 'Mãos / Pegada',
+  'lower-back': 'Lombar',
+  neck: 'Pescoço',
+  obliques: 'Oblíquos e Serrátil',
+  quadriceps: 'Quadríceps',
+  trapezius: 'Trapézio',
+  triceps: 'Tríceps',
+  'upper-back': 'Costas superiores',
+};
 
 const DISABLED_BODY_PARTS: Slug[] = [
   'head',
   'hair',
-  'neck',
-  'hands',
   'feet',
   'knees',
-  'ankles',
-  'adductors',
   'tibialis',
 ];
 
@@ -70,65 +112,109 @@ const percentFormatter = new Intl.NumberFormat('pt-BR', {
 
 // ─── Props ───────────────────────────────────────────────────────────
 type MuscleHeatmapCardProps = {
-  distribuicaoMuscular: MuscleDistributionItem[];
-  maxTreinosGrupo: number;
+  distribuicaoMuscular?: MuscleDistributionItem[];
+  maxTreinosGrupo?: number;
   compact?: boolean;
 };
 
 // ─── Component ───────────────────────────────────────────────────────
 export default function MuscleHeatmapCard({
-  distribuicaoMuscular,
-  maxTreinosGrupo,
+  distribuicaoMuscular = [],
+  maxTreinosGrupo: _maxTreinosGrupoLegacy,
   compact = false,
 }: MuscleHeatmapCardProps) {
-  const [selectedGroup, setSelectedGroup] = useState<MuscleGroupKey | null>(null);
+  const [selectedSlug, setSelectedSlug] = useState<Slug | null>(null);
 
-  // Build lookup from MuscleGroupKey → item
+  // 1. Build lookup from MuscleGroupKey → item (normalize + deduplicate)
   const distributionMap = useMemo(() => {
     const map = new Map<MuscleGroupKey, MuscleDistributionItem>();
     for (const item of distribuicaoMuscular) {
-      map.set(item.grupoMuscular, item);
+      const key = normalizeMuscleGroupKey(item.grupoMuscular);
+      if (!key) continue; // discard unknown / legacy keys
+      const existing = map.get(key);
+      if (existing) {
+        // merge duplicates (different spellings resolving to same key)
+        map.set(key, {
+          grupoMuscular: key,
+          quantidade: existing.quantidade + item.quantidade,
+          percentual: existing.percentual + item.percentual,
+        });
+      } else {
+        map.set(key, { ...item, grupoMuscular: key });
+      }
     }
     return map;
   }, [distribuicaoMuscular]);
 
-  // Build body-highlighter data array
-  const bodyData: ExtendedBodyPart[] = useMemo(() => {
-    const parts: ExtendedBodyPart[] = [];
-    for (const [group, slugs] of Object.entries(MUSCLE_GROUP_TO_SLUGS)) {
-      const groupKey = group as MuscleGroupKey;
-      const item = distributionMap.get(groupKey);
-      const level = getHeatLevel(item?.quantidade ?? 0, maxTreinosGrupo);
-      const color = HEAT_COLORS[level];
-      const isSelected = selectedGroup === groupKey;
-      for (const slug of slugs) {
-        parts.push({
-          slug,
-          color,
-          styles: {
-            fill: color,
-            stroke: isSelected ? '#093A5D' : '#CBD5E1',
-            strokeWidth: isSelected ? 4 : 1,
-          },
-        });
+  // 2. Aggregate totals per slug
+  const slugTotals = useMemo(() => {
+    const totals = new Map<Slug, number>();
+    for (const [slug, groups] of Object.entries(SLUG_TO_MUSCLE_GROUPS) as [Slug, MuscleGroupKey[]][]) {
+      const sum = groups.reduce(
+        (acc, group) => acc + (distributionMap.get(group)?.quantidade ?? 0),
+        0,
+      );
+      totals.set(slug, sum);
+    }
+    return totals;
+  }, [distributionMap]);
+
+  // 3. Calculate maxSlugTotal
+  const maxSlugTotal = useMemo(
+    () => Math.max(0, ...Array.from(slugTotals.values())),
+    [slugTotals],
+  );
+
+  // Total valid training count (for empty state)
+  const totalValido = useMemo(() => {
+    let sum = 0;
+    for (const item of distributionMap.values()) {
+      sum += item.quantidade;
+    }
+    return sum;
+  }, [distributionMap]);
+
+  // Groups without SVG representation that have training data
+  const unmappedGroups = useMemo(() => {
+    const result: { key: MuscleGroupKey; item: MuscleDistributionItem }[] = [];
+    for (const [key, item] of distributionMap) {
+      if (MUSCLE_GROUP_TO_SLUGS[key].length === 0 && item.quantidade > 0) {
+        result.push({ key, item });
       }
     }
+    return result;
+  }, [distributionMap]);
+
+  // 4. Build body-highlighter data array (exactly 1 entry per active slug)
+  const bodyData: ExtendedBodyPart[] = useMemo(() => {
+    const parts: ExtendedBodyPart[] = [];
+    for (const [slug, _groups] of Object.entries(SLUG_TO_MUSCLE_GROUPS) as [Slug, MuscleGroupKey[]][]) {
+      const total = slugTotals.get(slug) ?? 0;
+      const level = getHeatLevel(total, maxSlugTotal);
+      const color = HEAT_COLORS[level];
+      const isSelected = selectedSlug === slug;
+      parts.push({
+        slug,
+        color,
+        styles: {
+          fill: color,
+          stroke: isSelected ? '#093A5D' : '#CBD5E1',
+          strokeWidth: isSelected ? 4 : 1,
+        },
+      });
+    }
     return parts;
-  }, [distributionMap, maxTreinosGrupo, selectedGroup]);
+  }, [slugTotals, maxSlugTotal, selectedSlug]);
 
   const handleBodyPartPress = (part: ExtendedBodyPart) => {
     if (!part.slug) return;
-    const group = SLUG_TO_MUSCLE_GROUP[part.slug];
-    if (group) {
-      setSelectedGroup((prev) => (prev === group ? null : group));
+    if (part.slug in SLUG_TO_MUSCLE_GROUPS) {
+      setSelectedSlug((prev) => (prev === part.slug ? null : part.slug as Slug));
     }
   };
 
-  const selectedItem = selectedGroup ? distributionMap.get(selectedGroup) : null;
-  const selectedCount = selectedItem?.quantidade ?? 0;
-  const selectedPercent = selectedItem?.percentual ?? 0;
-
-  const isEmpty = maxTreinosGrupo === 0;
+  // isEmpty: no valid training at all
+  const isEmpty = totalValido === 0 && unmappedGroups.length === 0;
   const scale = compact ? 0.72 : 0.82;
 
   if (isEmpty) {
@@ -144,6 +230,67 @@ export default function MuscleHeatmapCard({
       </View>
     );
   }
+
+  // Build tooltip content for selected slug
+  const renderDetailContent = () => {
+    if (!selectedSlug) {
+      return (
+        <Text style={styles.detailHint}>
+          Toque em um músculo para ver detalhes
+        </Text>
+      );
+    }
+
+    const groups = SLUG_TO_MUSCLE_GROUPS[selectedSlug] ?? [];
+    const regionLabel = SLUG_REGION_LABELS[selectedSlug] ?? selectedSlug;
+    const slugTotal = slugTotals.get(selectedSlug) ?? 0;
+
+    if (groups.length === 1) {
+      // 1:1 slug — simple display
+      const group = groups[0];
+      const item = distributionMap.get(group);
+      const count = item?.quantidade ?? 0;
+      const pct = item?.percentual ?? 0;
+      return (
+        <Text style={styles.detailText}>
+          <Text style={styles.detailName}>
+            {MUSCLE_GROUP_LABELS[group]}
+          </Text>
+          {' • '}
+          {count} {count === 1 ? 'treino' : 'treinos'} (
+          {percentFormatter.format(pct)}%)
+        </Text>
+      );
+    }
+
+    // N:1 slug — breakdown
+    const breakdown = groups
+      .map((g) => ({
+        group: g,
+        label: MUSCLE_GROUP_LABELS[g],
+        quantidade: distributionMap.get(g)?.quantidade ?? 0,
+        percentual: distributionMap.get(g)?.percentual ?? 0,
+      }))
+      .sort((a, b) => {
+        if (b.quantidade !== a.quantidade) return b.quantidade - a.quantidade;
+        return a.label.localeCompare(b.label, 'pt-BR');
+      });
+
+    return (
+      <View>
+        <Text style={styles.detailText}>
+          <Text style={styles.detailName}>{regionLabel}</Text>
+          {' '}({slugTotal} {slugTotal === 1 ? 'treino' : 'treinos'} no total)
+        </Text>
+        {breakdown.map((item) => (
+          <Text key={item.group} style={styles.breakdownText}>
+            {item.label} • {item.quantidade} {item.quantidade === 1 ? 'treino' : 'treinos'} (
+            {percentFormatter.format(item.percentual)}%)
+          </Text>
+        ))}
+      </View>
+    );
+  };
 
   return (
     <View style={styles.card}>
@@ -177,27 +324,29 @@ export default function MuscleHeatmapCard({
         </View>
       </View>
 
-      {/* Tooltip / selected muscle detail */}
+      {/* Tooltip / selected slug detail */}
       <Pressable
         style={styles.detailBox}
-        onPress={() => setSelectedGroup(null)}
+        onPress={() => setSelectedSlug(null)}
         accessibilityRole="text"
       >
-        {selectedGroup ? (
-          <Text style={styles.detailText}>
-            <Text style={styles.detailName}>
-              {MUSCLE_GROUP_LABELS[selectedGroup]}
-            </Text>
-            {' • '}
-            {selectedCount} {selectedCount === 1 ? 'treino' : 'treinos'} (
-            {percentFormatter.format(selectedPercent)}%)
-          </Text>
-        ) : (
-          <Text style={styles.detailHint}>
-            Toque em um músculo para ver detalhes
-          </Text>
-        )}
+        {renderDetailContent()}
       </Pressable>
+
+      {/* Unmapped groups chip (e.g. HIP_FLEXORS) */}
+      {unmappedGroups.length > 0 && (
+        <View style={styles.unmappedChip}>
+          <Text style={styles.unmappedText}>
+            Outros (sem área no mapa):{' '}
+            {unmappedGroups
+              .map(
+                ({ key, item }) =>
+                  `${MUSCLE_GROUP_LABELS[key]} • ${item.quantidade} ${item.quantidade === 1 ? 'treino' : 'treinos'} (${percentFormatter.format(item.percentual)}%)`,
+              )
+              .join('; ')}
+          </Text>
+        </View>
+      )}
 
       {/* Legend */}
       <View style={styles.legend}>
@@ -264,6 +413,26 @@ const styles = StyleSheet.create({
     color: '#94A3B8',
     fontSize: 13,
     fontStyle: 'italic',
+  },
+  breakdownText: {
+    color: '#475569',
+    fontSize: 13,
+    marginTop: 2,
+    textAlign: 'center',
+  },
+  unmappedChip: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
+    borderRadius: 8,
+    borderWidth: 1,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  unmappedText: {
+    color: '#92400E',
+    fontSize: 12,
+    lineHeight: 18,
   },
   legend: {
     alignItems: 'center',
