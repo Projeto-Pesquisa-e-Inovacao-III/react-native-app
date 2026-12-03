@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Modal,
   View,
@@ -11,20 +11,11 @@ import {
   Platform,
 } from 'react-native';
 
-const MUSCLE_GROUPS = [
-  { value: 'PEITO', label: 'Peito' },
-  { value: 'COSTAS', label: 'Costas' },
-  { value: 'TRAPEZIO', label: 'Trapézio' },
-  { value: 'BICEPS', label: 'Bíceps' },
-  { value: 'TRICEPS', label: 'Tríceps' },
-  { value: 'ANTEBRACO', label: 'Antebraço' },
-  { value: 'OMBRO', label: 'Ombro' },
-  { value: 'ABDOMEN', label: 'Abdômen' },
-  { value: 'QUADRICEPS', label: 'Quadríceps' },
-  { value: 'POSTERIOR', label: 'Posterior' },
-  { value: 'GLUTEO', label: 'Glúteo' },
-  { value: 'PANTURRILHA', label: 'Panturrilha' },
-];
+import {
+  getMuscleGroupsByCategory,
+  MUSCLE_GROUP_SEARCH_TERMS,
+} from '@constants/muscleGroups';
+import type { MuscleGroupKey } from '@models/trainingMetrics';
 
 type Props = {
   visible: boolean;
@@ -32,20 +23,50 @@ type Props = {
   onSubmit: (data: { resumo: string; grupoMuscular: string[] }) => void | Promise<void>;
 };
 
+/** Remove diacritics for accent-insensitive filtering */
+function stripAccents(str: string): string {
+  return str.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
 export default function ConcludeAppointmentModal({ visible, onClose, onSubmit }: Props) {
   const [resumo, setResumo] = useState('');
-  const [selectedMuscles, setSelectedMuscles] = useState<string[]>([]);
+  const [selectedMuscles, setSelectedMuscles] = useState<MuscleGroupKey[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const categorizedGroups = useMemo(() => getMuscleGroupsByCategory(), []);
+
+  const filteredCategories = useMemo(() => {
+    if (!searchQuery.trim()) return categorizedGroups;
+
+    const q = stripAccents(searchQuery.trim().toLowerCase());
+
+    return categorizedGroups
+      .map((cat) => ({
+        ...cat,
+        groups: cat.groups.filter((m) => {
+          const labelMatch = stripAccents(m.label.toLowerCase()).includes(q);
+          const rawKey = m.value.toLowerCase();
+          const keyMatch = rawKey.includes(q) || rawKey.replace(/_/g, ' ').includes(q);
+          const aliasMatch = MUSCLE_GROUP_SEARCH_TERMS[m.value].some((term) =>
+            stripAccents(term.toLowerCase()).includes(q),
+          );
+          return labelMatch || keyMatch || aliasMatch;
+        }),
+      }))
+      .filter((cat) => cat.groups.length > 0);
+  }, [searchQuery, categorizedGroups]);
 
   function reset() {
     setResumo('');
     setSelectedMuscles([]);
     setError('');
     setLoading(false);
+    setSearchQuery('');
   }
 
-  function toggleMuscle(value: string) {
+  function toggleMuscle(value: MuscleGroupKey) {
     setError('');
     setSelectedMuscles((prev) =>
       prev.includes(value) ? prev.filter((m) => m !== value) : [...prev, value],
@@ -106,25 +127,50 @@ export default function ConcludeAppointmentModal({ visible, onClose, onSubmit }:
 
             {/* Grupos musculares */}
             <Text style={[styles.label, { marginTop: 16 }]}>
-              Grupos Musculares Trabalhados <Text style={styles.required}>*</Text>
+              Grupos Musculares Trabalhados
+              {selectedMuscles.length > 0 ? (
+                <Text style={styles.selectedCount}>
+                  {` (${selectedMuscles.length} ${selectedMuscles.length === 1 ? 'selecionado' : 'selecionados'})`}
+                </Text>
+              ) : null}{' '}
+              <Text style={styles.required}>*</Text>
             </Text>
-            <Text style={styles.hint}>Toque para selecionar:</Text>
-            <View style={styles.muscleGrid}>
-              {MUSCLE_GROUPS.map((m) => {
-                const selected = selectedMuscles.includes(m.value);
-                return (
-                  <TouchableOpacity
-                    key={m.value}
-                    style={[styles.muscleChip, selected && styles.muscleChipSelected]}
-                    onPress={() => toggleMuscle(m.value)}
-                  >
-                    <Text style={[styles.muscleChipText, selected && styles.muscleChipTextSelected]}>
-                      {m.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+
+            {/* Search field */}
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Buscar grupo muscular..."
+              placeholderTextColor="#9ca3af"
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              autoCorrect={false}
+            />
+
+            {filteredCategories.length === 0 ? (
+              <Text style={styles.noResults}>Nenhum grupo encontrado</Text>
+            ) : (
+              filteredCategories.map((cat) => (
+                <View key={cat.category} style={styles.categorySection}>
+                  <Text style={styles.categoryLabel}>{cat.categoryLabel}</Text>
+                  <View style={styles.muscleGrid}>
+                    {cat.groups.map((m) => {
+                      const selected = selectedMuscles.includes(m.value);
+                      return (
+                        <TouchableOpacity
+                          key={m.value}
+                          style={[styles.muscleChip, selected && styles.muscleChipSelected]}
+                          onPress={() => toggleMuscle(m.value)}
+                        >
+                          <Text style={[styles.muscleChipText, selected && styles.muscleChipTextSelected]}>
+                            {m.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              ))
+            )}
 
             {error ? <Text style={styles.error}>{error}</Text> : null}
           </ScrollView>
@@ -181,6 +227,10 @@ const styles = StyleSheet.create({
   required: {
     color: '#dc2626',
   },
+  selectedCount: {
+    color: '#093a5d',
+    fontWeight: '700',
+  },
   textarea: {
     borderWidth: 1,
     borderColor: '#e5e7eb',
@@ -196,10 +246,33 @@ const styles = StyleSheet.create({
     textAlign: 'right',
     marginTop: 4,
   },
-  hint: {
+  searchInput: {
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 14,
+    color: '#111827',
+    marginBottom: 12,
+  },
+  noResults: {
+    fontSize: 13,
+    color: '#9ca3af',
+    textAlign: 'center',
+    marginVertical: 12,
+    fontStyle: 'italic',
+  },
+  categorySection: {
+    marginBottom: 12,
+  },
+  categoryLabel: {
     fontSize: 12,
+    fontWeight: '700',
     color: '#6b7280',
-    marginBottom: 8,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 6,
   },
   muscleGrid: {
     flexDirection: 'row',
