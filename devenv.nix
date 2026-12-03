@@ -28,4 +28,10 @@
   ];
 
   env.NIX_LD = pkgs.lib.fileContents "${pkgs.stdenv.cc}/nix-support/dynamic-linker";
+
+  enterShell = pkgs.lib.mkAfter ''
+    if [ -f android/local.properties ]; then
+      ${pkgs.gnused}/bin/sed -i '/^ndk\.dir=/d' android/local.properties
+    fi
+  '';
 }
