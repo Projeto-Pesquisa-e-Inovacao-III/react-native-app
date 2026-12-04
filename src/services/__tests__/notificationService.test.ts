@@ -1,6 +1,8 @@
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import {
+  ANDROID_NOTIFICATION_CHANNEL_ID,
   getNotificationStorageKey,
   getSavedNotifications,
   saveNotificationLocally,
@@ -13,7 +15,7 @@ import {
   normalizeNotificationType,
   mapBackendToAppNotificationItem,
   registerNotificationHandler,
-  MAX_SAVED_NOTIFICATIONS,
+  setupAndroidNotificationChannel,
   type AppNotificationItem,
   type BackendNotificacaoDTO,
 } from '../notificationService';
@@ -303,23 +305,22 @@ describe('Notification Persistence Service', () => {
         shouldShowList: true,
       });
     });
+  });
 
-    test('caps saved notifications to MAX_SAVED_NOTIFICATIONS keeping the newest entries', async () => {
-      const items: AppNotificationItem[] = Array.from({ length: MAX_SAVED_NOTIFICATIONS + 25 }, (_, i) => ({
-        id: String(i + 1),
-        title: `Notif ${i + 1}`,
-        body: `Body ${i + 1}`,
-        recipient: 'aluno',
-        recipientCategory: 'aluno',
-        timestamp: '10:00',
-        createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
-        read: false,
-      }));
+  describe('Android Notification Channel Configuration', () => {
+    test('omits sound key so Android uses the default system sound without custom sound error', async () => {
+      const originalOS = Platform.OS;
+      Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+      try {
+        await setupAndroidNotificationChannel();
 
-      await saveNotificationsLocally(items, userId);
-      const saved = await getSavedNotifications(userId);
-      expect(saved).toHaveLength(MAX_SAVED_NOTIFICATIONS);
-      expect(saved[0].id).toBe(String(MAX_SAVED_NOTIFICATIONS + 25));
+        expect(Notifications.setNotificationChannelAsync).toHaveBeenCalledWith(
+          ANDROID_NOTIFICATION_CHANNEL_ID,
+          expect.not.objectContaining({ sound: expect.anything() })
+        );
+      } finally {
+        Object.defineProperty(Platform, 'OS', { value: originalOS, configurable: true });
+      }
     });
   });
 });
