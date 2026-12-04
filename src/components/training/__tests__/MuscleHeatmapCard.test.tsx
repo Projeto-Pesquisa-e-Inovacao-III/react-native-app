@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { act } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import {
@@ -23,10 +23,10 @@ jest.mock('react-native-body-highlighter', () => {
   const React = require('react');
   const { Pressable, Text, View } = require('react-native');
 
-  return function MockBody({ side, data, onBodyPartPress }: any) {
+  return function MockBody({ side, data, onBodyPartPress, scale }: any) {
     return React.createElement(
       View,
-      { testID: `body-${side}` },
+      { testID: `body-${side}`, accessibilityLabel: `scale:${scale}` },
       data.map((part: any) =>
         React.createElement(
           Pressable,
@@ -91,6 +91,32 @@ describe('getHeatLevel', () => {
     expect(getHeatLevel(7.5, 10)).toBe(3); // 0.75 <= 0.75
     expect(getHeatLevel(8, 10)).toBe(4);   // 0.80 > 0.75
     expect(getHeatLevel(10, 10)).toBe(4);  // max
+  });
+});
+
+describe('MuscleHeatmapCard layout', () => {
+  it('scales the body diagrams to fit the available card width', async () => {
+    await render(
+      <MuscleHeatmapCard
+        distribuicaoMuscular={[
+          { grupoMuscular: 'PECTORALS', quantidade: 8, percentual: 33.3 },
+        ]}
+        compact
+      />,
+    );
+
+    await act(async () => {
+      screen.getByTestId('heatmap-body-row').props.onLayout({
+        nativeEvent: { layout: { width: 240, height: 300, x: 0, y: 0 } },
+      });
+    });
+
+    expect(screen.getByTestId('body-front').props.accessibilityLabel).toBe(
+      'scale:0.58',
+    );
+    expect(screen.getByTestId('body-back').props.accessibilityLabel).toBe(
+      'scale:0.58',
+    );
   });
 });
 
