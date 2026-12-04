@@ -33,6 +33,7 @@ import { getPersonalHours } from "../constants/personal";
 import { findUserData } from "../constants/user";
 import { useAuth } from "../contexts/AuthContext";
 import { getUserAddresses, lookupCep } from "../constants/address";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Personal, SavedAddress, TimeSlot } from "./NewEvent";
 import type { ExperimentalSchedule } from "../models/schedule";
 import SuccessModal from "./modals/SuccessModal";
@@ -164,6 +165,7 @@ function NewExperimentalEventContent({
   personalId: propPersonalId,
 }: Props) {
   const { user: authUser, roles } = useAuth();
+  const insets = useSafeAreaInsets();
   // ── Steps: 1=student data, 2=schedule, 3=address ──────────────────────────
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
@@ -645,7 +647,18 @@ function NewExperimentalEventContent({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        key={`${visible}-${step}`}
+        style={styles.scrollView}
+        contentContainerStyle={[
+          styles.container,
+          {
+            paddingTop: 20 + insets.top,
+            paddingBottom: Math.max(48, insets.bottom + 32),
+          },
+        ]}
+        keyboardShouldPersistTaps="handled"
+      >
 
         {/* Header */}
         <View style={styles.header}>
@@ -1183,6 +1196,7 @@ function NewExperimentalEventContent({
 // ─── Styles ───────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
+  scrollView: { flex: 1, backgroundColor: "#f4f8fb" },
   container: { padding: 20, paddingBottom: 48, backgroundColor: "#f4f8fb" },
   header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 },
   headerLeft: { flexDirection: "row", alignItems: "center", gap: 12 },

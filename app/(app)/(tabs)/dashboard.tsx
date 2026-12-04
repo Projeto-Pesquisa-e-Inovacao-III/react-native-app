@@ -150,7 +150,7 @@ export default function Dashboard() {
         </View>
 
         <View style={styles.heading}>
-          <Text style={styles.headingTitle}>Desempenho</Text>
+          <Text style={styles.headingTitle}>Dashboard</Text>
           <Text style={styles.headingSubtitle}>Acompanhe suas metricas e resultados.</Text>
         </View>
 
