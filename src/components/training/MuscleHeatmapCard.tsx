@@ -124,6 +124,7 @@ export default function MuscleHeatmapCard({
   compact = false,
 }: MuscleHeatmapCardProps) {
   const [selectedSlug, setSelectedSlug] = useState<Slug | null>(null);
+  const [bodyRowWidth, setBodyRowWidth] = useState(0);
 
   // 1. Build lookup from MuscleGroupKey → item (normalize + deduplicate)
   const distributionMap = useMemo(() => {
@@ -215,7 +216,11 @@ export default function MuscleHeatmapCard({
 
   // isEmpty: no valid training at all
   const isEmpty = totalValido === 0 && unmappedGroups.length === 0;
-  const scale = compact ? 0.72 : 0.82;
+  const maxScale = compact ? 0.72 : 0.82;
+  const scale =
+    bodyRowWidth > 0
+      ? Math.min(maxScale, Math.max(0, (bodyRowWidth - 8) / 400))
+      : maxScale;
 
   if (isEmpty) {
     return (
@@ -297,7 +302,11 @@ export default function MuscleHeatmapCard({
       <Text style={styles.title}>Distribuição muscular</Text>
       <Text style={styles.subtitle}>Últimos 90 dias</Text>
 
-      <View style={styles.bodyRow}>
+      <View
+        style={styles.bodyRow}
+        testID="heatmap-body-row"
+        onLayout={({ nativeEvent }) => setBodyRowWidth(nativeEvent.layout.width)}
+      >
         <View style={styles.bodyCol}>
           <Body
             data={bodyData}
@@ -382,7 +391,8 @@ const styles = StyleSheet.create({
   bodyRow: {
     alignItems: 'flex-start',
     flexDirection: 'row',
-    justifyContent: 'space-around',
+    gap: 8,
+    justifyContent: 'center',
   },
   bodyCol: {
     alignItems: 'center',
