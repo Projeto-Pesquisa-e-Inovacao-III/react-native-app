@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import React, { memo, useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   View,
@@ -13,12 +13,12 @@ import {
   TextInput,
   ScrollView,
   useWindowDimensions,
-  Animated,
   NativeSyntheticEvent,
   NativeScrollEvent,
 } from 'react-native';
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { statusProperties } from '../../../src/constants/cardStatus';
-import { Bell, Calendar as CalendarIcon } from 'lucide-react-native';
+import { Calendar as CalendarIcon } from 'lucide-react-native';
 import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import DateRangePickerModal, { type DateRange } from '../../../src/components/modals/DateRangePickerModal';
@@ -34,6 +34,8 @@ import {
   reportAbsencePersonal,
   findAppointmentById,
 } from '../../../src/constants/schedule';
+import { queryKeys } from '../../../src/constants/queryKeys';
+import { devError } from '../../../src/utils/logger';
 import type { CheckSchedule, AbsenceAppointment } from '../../../src/models/schedule';
 import NewEvent from '../../../src/components/NewEvent';
 import ConfirmModal from '../../../src/components/modals/ConfirmModal';
@@ -44,7 +46,6 @@ import QRCodeScannerModal from '../../../src/components/modals/QRCodeScannerModa
 import RegisterAbsenceModal from '../../../src/components/modals/RegisterAbsenceModal';
 import { useAuth } from '../../../src/contexts/AuthContext';
 import { useRouter } from 'expo-router';
-import BottomTabBar from '../../../src/components/BottomTabBar';
 import {
   CircleCheckIcon,
   CircleXIcon,
@@ -60,6 +61,35 @@ import {
   MapPinIcon,
   CloseIcon,
 } from '../../../src/components/icons/ScheduleIcons';
+
+const EMPTY_ROLES: string[] = [];
+const EMPTY_APPOINTMENTS: CheckSchedule[] = [];
+
+const STATUS_PROP_MAP = new Map(statusProperties.map((s) => [s.cardStatus, s]));
+
+function deduplicateSchedules(list: CheckSchedule[]): CheckSchedule[] {
+  const seen = new Set<string | number>();
+  return list.filter((item) => {
+    const id = item?.agendamentoId ?? (item as any)?.idAgendamento ?? (item as any)?.id;
+    if (id !== undefined && id !== null) {
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    }
+    const fallbackKey = `${item?.dataInicio ?? ''}_${item?.nome ?? ''}`;
+    if (seen.has(fallbackKey)) return false;
+    seen.add(fallbackKey);
+    return true;
+  });
+}
+
+const requestKeyExtractor = (item: CheckSchedule) => {
+  const id = item?.agendamentoId ?? (item as any)?.idAgendamento ?? (item as any)?.id;
+  if (id !== undefined && id !== null) {
+    return `appointment-${id}`;
+  }
+  return `appointment-${item?.dataInicio ?? ''}-${item?.nome ?? ''}`;
+};
 
 
 function formatDate(iso?: string) {
@@ -92,7 +122,7 @@ function startOfDay(date: Date) {
   return d;
 }
 
-function KpiCard({
+const KpiCard = memo(function KpiCard({
   title,
   value,
   color,
@@ -111,10 +141,10 @@ function KpiCard({
       <Text style={[styles.kpiValue, { color }]}>{value}</Text>
     </View>
   );
-}
+});
 
-function StatusBadge({ status, isNarrow }: { status: string; isNarrow: boolean }) {
-  const prop = statusProperties.find((s) => s.cardStatus === status);
+const StatusBadge = memo(function StatusBadge({ status, isNarrow }: { status: string; isNarrow: boolean }) {
+  const prop = STATUS_PROP_MAP.get(status);
   if (!prop) return null;
   return (
     <View
@@ -130,7 +160,7 @@ function StatusBadge({ status, isNarrow }: { status: string; isNarrow: boolean }
       <Text style={[styles.badgeText, { color: prop.textColor }]}>{prop.cardDescription}</Text>
     </View>
   );
-}
+});
 
 type CardProps = {
   card: CheckSchedule;
@@ -144,7 +174,7 @@ type CardProps = {
   onPress: (id: number) => void;
 };
 
-function AppointmentCard({
+const AppointmentCard = memo(function AppointmentCard({
   card,
   isNarrow,
   isTablet,
@@ -155,29 +185,43 @@ function AppointmentCard({
   onAbsence,
   onPress,
 }: CardProps) {
-  const address = [
-    card.endereco?.cep?.logradouro,
-    card.endereco?.numero,
-    card.endereco?.complemento,
-    card.endereco?.cep?.bairro,
-    card.endereco?.cep?.localidade,
-  ].filter(Boolean).join(', ') || [
-    card.endereco?.cep?.logradouro,
-    card.endereco?.numero,
-    card.endereco?.cep?.bairro,
-    card.endereco?.cep?.uf,
-  ].filter(Boolean).join(' - ') || 'Endereço não informado';
+  const address = useMemo(
+    () =>
+      [
+        card.endereco?.cep?.logradouro,
+        card.endereco?.numero,
+        card.endereco?.complemento,
+        card.endereco?.cep?.bairro,
+        card.endereco?.cep?.localidade,
+      ].filter(Boolean).join(', ') ||
+      [
+        card.endereco?.cep?.logradouro,
+        card.endereco?.numero,
+        card.endereco?.cep?.bairro,
+        card.endereco?.cep?.uf,
+      ].filter(Boolean).join(' - ') ||
+      'Endereço não informado',
+    [card.endereco]
+  );
   const isPendingApproval = card.status === 'PENDENTE_PERSONAL_APROVACAO';
   const isApproved = card.status === 'APROVADO';
-  const isPendingConclusion =
-    card.status === 'PENDENTE_PERSONAL_CONCLUIR' &&
-    !!card.dataInicio &&
-    startOfDay(new Date()) >= startOfDay(new Date(card.dataInicio));
+  const isPendingConclusion = useMemo(
+    () =>
+      card.status === 'PENDENTE_PERSONAL_CONCLUIR' &&
+      !!card.dataInicio &&
+      startOfDay(new Date()) >= startOfDay(new Date(card.dataInicio)),
+    [card.status, card.dataInicio]
+  );
 
-  function openMap() {
+  const formattedDateTime = useMemo(
+    () => `${formatDate(card.dataInicio)} – ${formatTime(card.dataFim)}`,
+    [card.dataInicio, card.dataFim]
+  );
+
+  const openMap = useCallback(() => {
     const query = encodeURIComponent(address);
     Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${query}`);
-  }
+  }, [address]);
 
   return (
     <View style={[styles.cardWrapper, isTablet && styles.cardWrapperTablet]}>
@@ -205,9 +249,7 @@ function AppointmentCard({
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.userName}>{card.nome}</Text>
-            <Text style={styles.dateText}>
-              {formatDate(card.dataInicio)} – {formatTime(card.dataFim)}
-            </Text>
+            <Text style={styles.dateText}>{formattedDateTime}</Text>
             <TouchableOpacity
               style={styles.addressWrapper}
               onPress={openMap}
@@ -294,7 +336,7 @@ function AppointmentCard({
       </TouchableOpacity>
     </View>
   );
-}
+});
 
 const STATUS_OPTIONS = [
   { label: 'Todos', value: '' },
@@ -321,7 +363,7 @@ type FilterBarProps = {
   onClearDate?: () => void;
 };
 
-function FilterBar({
+const FilterBar = memo(function FilterBar({
   name,
   onNameChange,
   filterStatus,
@@ -344,7 +386,7 @@ function FilterBar({
           onChangeText={onNameChange}
         />
         {name.length > 0 && (
-          <TouchableOpacity onPress={() => onNameChange('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+          <TouchableOpacity onPress={() => onNameChange('')} hitSlop={8}>
             <CloseIcon size={16} color="#9ca3af" />
           </TouchableOpacity>
         )}
@@ -375,7 +417,7 @@ function FilterBar({
           <View style={styles.dateFilterChip}>
             <CalendarIcon size={13} color="#f59e0b" />
             <Text style={styles.dateFilterChipText}>Data: {activeDateLabel}</Text>
-            <TouchableOpacity onPress={onClearDate} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+            <TouchableOpacity onPress={onClearDate} hitSlop={6}>
               <CloseIcon size={13} color="#f59e0b" />
             </TouchableOpacity>
           </View>
@@ -390,10 +432,11 @@ function FilterBar({
       )}
     </View>
   );
-}
+});
 
 export default function CheckScheduleScreen() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { roles } = useAuth();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -401,32 +444,18 @@ export default function CheckScheduleScreen() {
   const isNarrow = width < 360;
   const isPersonal = !!roles?.includes('personal');
 
-  const [appointments, setAppointments] = useState<CheckSchedule[]>([]);
-  const { scheduleApprovalNotification, scheduleCancellationNotification, scheduleRescheduleNotification, unreadCount } = useNotifications();
+  const { unreadCount } = useNotifications();
   const [isNotificationModalVisible, setIsNotificationModalVisible] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [page, setPage] = useState(0);
-  const [hasMore, setHasMore] = useState(true);
-  const [kpis, setKpis] = useState({
-    totalPendente: 0,
-    totalRespondido: 0,
-    totalCanceladoPorMesAtual: 0,
-    totalAgendamentosHoje: 0,
-  });
 
   const [nameFilter, setNameFilter] = useState('');
+  const [debouncedName, setDebouncedName] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedDateRange, setSelectedDateRange] = useState<DateRange>({ start: '', end: '' });
   const [isCalendarModalOpen, setIsCalendarModalOpen] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
-
   const [isPanelOpen, setIsPanelOpen] = useState(true);
-  const panelAnim = useRef(new Animated.Value(1)).current;
 
-  const flatListRef = useRef<FlatList>(null);
-  const fadeScrollTop = useRef(new Animated.Value(0)).current;
+  const flatListRef = useRef<FlatList<CheckSchedule>>(null);
 
   type ModalType = 'accept' | 'decline' | 'conclude' | 'absence' | 'qr_scanner' | null;
   const [activeModal, setActiveModal] = useState<ModalType>(null);
@@ -438,48 +467,45 @@ export default function CheckScheduleScreen() {
   const [rescheduleTargetId, setRescheduleTargetId] = useState<number | null>(null);
   const isLoadingRescheduleRef = useRef(false);
 
-  function togglePanel() {
-    const nextState = !isPanelOpen;
-    setIsPanelOpen(nextState);
-    Animated.spring(panelAnim, {
-      toValue: nextState ? 1 : 0,
-      friction: 9,
-      tension: 50,
-      useNativeDriver: false,
-    }).start();
-  }
+  // Debounce student search input (350ms) so typing doesn't hammer the API
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedName(nameFilter.trim());
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [nameFilter]);
 
-  const panelMaxHeight = panelAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, 750],
+  const kpisQuery = useQuery({
+    queryKey: queryKeys.scheduleKpis,
+    queryFn: async () => {
+      const res = await getScheduleData();
+      return {
+        totalPendente: res?.data?.totalPendente ?? 0,
+        totalRespondido: res?.data?.totalRespondido ?? 0,
+        totalCanceladoPorMesAtual: res?.data?.totalCanceladoPorMesAtual ?? 0,
+        totalAgendamentosHoje: res?.data?.totalAgendamentosHoje ?? 0,
+      };
+    },
+    staleTime: 60_000,
+    retry: false,
   });
 
-  const panelOpacity = panelAnim.interpolate({
-    inputRange: [0, 0.2, 1],
-    outputRange: [0, 0, 1],
-  });
+  const kpis = kpisQuery.data ?? {
+    totalPendente: 0,
+    totalRespondido: 0,
+    totalCanceladoPorMesAtual: 0,
+    totalAgendamentosHoje: 0,
+  };
 
-  const panelTranslateY = panelAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-14, 0],
-  });
-
-  const rotateChevron = panelAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '180deg'],
-  });
-
-  function openModal(type: ModalType, id: number) {
-    setSelectedId(id);
-    setActiveModal(type);
-  }
-
-  function closeModal() {
-    setActiveModal(null);
-  }
-
-  const loadData = useCallback(
-    async (pageNum: number, replace: boolean) => {
+  const requestsQuery = useInfiniteQuery({
+    queryKey: queryKeys.personalRequests({
+      status: statusFilter,
+      name: debouncedName,
+      startDate: selectedDateRange.start || null,
+      endDate: selectedDateRange.end || null,
+    }),
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }) => {
       try {
         const initialDateParam = selectedDateRange.start
           ? `${selectedDateRange.start}T00:00:00`
@@ -489,13 +515,13 @@ export default function CheckScheduleScreen() {
           : undefined;
 
         const res = await findPersonalRequests(
-          pageNum,
+          pageParam,
           '10',
           initialDateParam,
           finalDateParam,
           statusFilter || undefined,
           undefined,
-          nameFilter || undefined,
+          debouncedName || undefined,
         );
         const data = res?.data;
         const items: CheckSchedule[] = Array.isArray(data)
@@ -503,110 +529,110 @@ export default function CheckScheduleScreen() {
           : Array.isArray(data?.content)
           ? data.content
           : [];
-
-        const deduplicate = (list: CheckSchedule[]): CheckSchedule[] => {
-          const seen = new Set<string | number>();
-          return list.filter((item) => {
-            const id = item?.agendamentoId ?? (item as any)?.idAgendamento ?? (item as any)?.id;
-            if (id !== undefined && id !== null) {
-              if (seen.has(id)) return false;
-              seen.add(id);
-              return true;
-            }
-            const fallbackKey = `${item?.dataInicio ?? ''}_${item?.nome ?? ''}`;
-            if (seen.has(fallbackKey)) return false;
-            seen.add(fallbackKey);
-            return true;
-          });
-        };
-
-        if (replace) {
-          setAppointments(deduplicate(items));
-        } else {
-          setAppointments((prev) => deduplicate([...(Array.isArray(prev) ? prev : []), ...items]));
-        }
-
-        const pageNumber = data?.page?.number ?? data?.number ?? pageNum;
+        const pageNumber = data?.page?.number ?? data?.number ?? pageParam;
         const totalPages = data?.page?.totalPages ?? data?.totalPages ?? 1;
-        setHasMore(pageNumber < totalPages - 1);
+
+        return {
+          items,
+          nextPage: pageNumber < totalPages - 1 ? pageNumber + 1 : undefined,
+        };
       } catch (err) {
-        console.error('Erro ao carregar agendamentos:', err);
-        if (replace) {
-          setAppointments([]);
-        }
+        devError('Erro ao carregar agendamentos:', err);
+        return { items: EMPTY_APPOINTMENTS, nextPage: undefined };
       }
     },
-    [statusFilter, nameFilter, selectedDateRange],
-  );
+    getNextPageParam: (lastPage) => lastPage.nextPage,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    retry: false,
+  });
 
-  const loadKpis = useCallback(async () => {
-    try {
-      const res = await getScheduleData();
-      if (res?.data) {
-        setKpis((prev) => ({ ...prev, ...res.data }));
-      }
-    } catch {
-      // Ignora erro silenciosamente
-    }
+  const appointments = useMemo(() => {
+    const pages = requestsQuery.data?.pages;
+    if (!pages || pages.length === 0) return EMPTY_APPOINTMENTS;
+    return deduplicateSchedules(pages.flatMap((p) => p.items));
+  }, [requestsQuery.data]);
+
+  const loading = requestsQuery.isPending;
+  const refreshing = requestsQuery.isRefetching && !requestsQuery.isFetchingNextPage;
+  const loadingMore = requestsQuery.isFetchingNextPage;
+
+  const togglePanel = useCallback(() => {
+    setIsPanelOpen((prev) => !prev);
   }, []);
 
-  useEffect(() => {
-    setLoading(true);
-    setPage(0);
-    Promise.all([loadData(0, true), loadKpis()]).finally(() => setLoading(false));
-  }, [statusFilter, nameFilter, selectedDateRange]);
+  const openModal = useCallback((type: ModalType, id: number) => {
+    setSelectedId(id);
+    setActiveModal(type);
+  }, []);
+
+  const closeModal = useCallback(() => {
+    setActiveModal(null);
+  }, []);
+
+  const handleAcceptOpen = useCallback((id: number) => openModal('accept', id), [openModal]);
+  const handleDeclineOpen = useCallback((id: number) => openModal('decline', id), [openModal]);
+  const handleConcludeOpen = useCallback((id: number) => openModal('qr_scanner', id), [openModal]);
+  const handleAbsenceOpen = useCallback((id: number) => openModal('absence', id), [openModal]);
+
+  const invalidateRelatedQueries = useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.personalRequestsPrefix }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.scheduleKpis }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.overview }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.personalWeeklySchedulePrefix }),
+    ]);
+  }, [queryClient]);
 
   const onRefresh = useCallback(async () => {
-    setRefreshing(true);
-    setPage(0);
-    await Promise.all([loadData(0, true), loadKpis()]);
-    setRefreshing(false);
-  }, [loadData, loadKpis]);
+    await Promise.all([requestsQuery.refetch(), kpisQuery.refetch()]);
+  }, [requestsQuery, kpisQuery]);
 
-  const onLoadMore = useCallback(async () => {
-    if (loadingMore || !hasMore) return;
-    setLoadingMore(true);
-    const nextPage = page + 1;
-    await loadData(nextPage, false);
-    setPage(nextPage);
-    setLoadingMore(false);
-  }, [loadingMore, hasMore, page, loadData]);
+  const onLoadMore = useCallback(() => {
+    if (requestsQuery.hasNextPage && !requestsQuery.isFetchingNextPage) {
+      void requestsQuery.fetchNextPage();
+    }
+  }, [requestsQuery]);
 
-  async function handleAcceptConfirm() {
+  const handleAcceptConfirm = useCallback(async () => {
     await acceptUserAppointment(selectedId);
-    await onRefresh();
+    await invalidateRelatedQueries();
     setSuccessInfo({ title: 'Agendamento Aceito', content: 'O agendamento foi aceito com sucesso.' });
-  }
+  }, [selectedId, invalidateRelatedQueries]);
 
-  async function handleDeclineConfirm() {
+  const handleDeclineConfirm = useCallback(async () => {
     await refuseAppointment(selectedId);
-    await onRefresh();
+    await invalidateRelatedQueries();
     setSuccessInfo({ title: 'Agendamento Recusado', content: 'O agendamento foi recusado.' });
-  }
+  }, [selectedId, invalidateRelatedQueries]);
 
-  async function handleConcludeSubmit(data: { resumo: string; grupoMuscular: string[] }) {
+  const handleConcludeSubmit = useCallback(async (data: { resumo: string; grupoMuscular: string[] }) => {
     await concludeAppointment(selectedId, data);
-    await onRefresh();
+    await invalidateRelatedQueries();
     setSuccessInfo({ title: 'Agendamento Concluído', content: 'O agendamento foi concluído com sucesso.' });
-  }
+  }, [selectedId, invalidateRelatedQueries]);
 
-  async function handleAbsenceSubmit(data: { type: string; description: string }) {
+  const handleAbsenceSubmit = useCallback(async (data: { type: string; description: string }) => {
     const payload: AbsenceAppointment = {
       idAgendamento: selectedId,
       tipoUsuario: data.type.includes('PERSONAL') ? 'PERSONAL' : 'ALUNO',
       descricaoCancelamento: data.description || null,
     };
     await reportAbsencePersonal(payload);
-    await onRefresh();
+    await invalidateRelatedQueries();
     setSuccessInfo({ title: 'Ausência Registrada', content: 'A ausência foi registrada com sucesso.' });
-  }
+  }, [selectedId, invalidateRelatedQueries]);
 
-  async function handleReschedule(id: number, _date: string) {
+  const handleReschedule = useCallback(async (id: number, _date: string) => {
     if (isLoadingRescheduleRef.current) return;
     isLoadingRescheduleRef.current = true;
 
     try {
-      const res = await findAppointmentById(id);
+      const res = await queryClient.fetchQuery({
+        queryKey: queryKeys.appointmentDetails(id),
+        queryFn: () => findAppointmentById(id),
+        staleTime: 30_000,
+      });
       setRescheduleAppointmentData(res.data);
       setRescheduleTargetId(id);
       setIsRescheduleModalOpen(true);
@@ -620,9 +646,9 @@ export default function CheckScheduleScreen() {
     } finally {
       isLoadingRescheduleRef.current = false;
     }
-  }
+  }, [queryClient]);
 
-  async function handleSuccessReschedule() {
+  const handleSuccessReschedule = useCallback(async () => {
     setIsRescheduleModalOpen(false);
     setRescheduleAppointmentData(null);
     setRescheduleTargetId(null);
@@ -630,25 +656,30 @@ export default function CheckScheduleScreen() {
       title: 'Reagendado com sucesso',
       content: 'Horário reagendado com sucesso.',
     });
-    await onRefresh();
-  }
+    await invalidateRelatedQueries();
+  }, [invalidateRelatedQueries]);
 
-  function handleCardPress(id: number) {
+  const handleCardPress = useCallback((id: number) => {
     router.push({
       pathname: '/(app)/(tabs)/schedule-details',
       params: { id },
     });
-  }
+  }, [router]);
 
   const hasDateFilter = !!(selectedDateRange.start && selectedDateRange.end);
   const activeFiltersCount = (nameFilter ? 1 : 0) + (statusFilter ? 1 : 0) + (hasDateFilter ? 1 : 0);
   const hasFilters = activeFiltersCount > 0;
 
-  function clearFilters() {
+  const clearFilters = useCallback(() => {
     setNameFilter('');
+    setDebouncedName('');
     setStatusFilter('');
     setSelectedDateRange({ start: '', end: '' });
-  }
+  }, []);
+
+  const clearDateFilter = useCallback(() => {
+    setSelectedDateRange({ start: '', end: '' });
+  }, []);
 
   const activeDateLabel = useMemo(() => {
     if (!hasDateFilter) return '';
@@ -661,62 +692,94 @@ export default function CheckScheduleScreen() {
     }
   }, [hasDateFilter, selectedDateRange]);
 
-  const activeStatusLabel = STATUS_OPTIONS.find((s) => s.value === statusFilter)?.label;
-
-  function handleScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
-    const offsetY = event.nativeEvent.contentOffset.y;
-
-    if (isPersonal && isPanelOpen && offsetY > height) {
-      setIsPanelOpen(false);
-      Animated.spring(panelAnim, {
-        toValue: 0,
-        friction: 9,
-        tension: 50,
-        useNativeDriver: false,
-      }).start();
-    }
-
-    const shouldShow = offsetY > 200;
-    if (shouldShow !== showScrollTop) {
-      setShowScrollTop(shouldShow);
-      Animated.timing(fadeScrollTop, {
-        toValue: shouldShow ? 1 : 0,
-        duration: 200,
-        useNativeDriver: true,
-      }).start();
-    }
-  }
-
-  function scrollToTop() {
-    flatListRef.current?.scrollToOffset({ offset: 0, animated: true });
-  }
-
-  const renderEmpty = () => (
-    <View style={[styles.emptyContainer, isTablet && styles.emptyContainerTablet]}>
-      <View style={styles.emptyIconWrapper}>
-        <CalendarXIcon size={48} color="#9ca3af" />
-      </View>
-      <Text style={styles.emptyTitle}>Nenhum agendamento encontrado</Text>
-      <Text style={styles.emptyText}>
-        Não encontramos solicitações com os filtros selecionados ou ainda não há agendamentos.
-      </Text>
-      {hasFilters && (
-        <TouchableOpacity style={styles.clearBtn} onPress={clearFilters} activeOpacity={0.8}>
-          <RefreshIcon size={14} color="#ffffff" />
-          <Text style={styles.clearBtnText}>Limpar filtros</Text>
-        </TouchableOpacity>
-      )}
-    </View>
+  const activeStatusLabel = useMemo(
+    () => STATUS_OPTIONS.find((s) => s.value === statusFilter)?.label,
+    [statusFilter]
   );
 
-  const renderFooter = () => {
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const offsetY = event.nativeEvent.contentOffset.y;
+
+      if (isPersonal && isPanelOpen && offsetY > height) {
+        setIsPanelOpen(false);
+      }
+
+      const shouldShow = offsetY > 200;
+      if (shouldShow !== showScrollTop) {
+        setShowScrollTop(shouldShow);
+      }
+    },
+    [isPersonal, isPanelOpen, height, showScrollTop]
+  );
+
+  const scrollToTop = useCallback(() => {
+    flatListRef.current?.scrollToOffset({ offset: 0, animated: true });
+  }, []);
+
+  const renderItem = useCallback(
+    ({ item }: { item: CheckSchedule }) => (
+      <AppointmentCard
+        card={item}
+        isNarrow={isNarrow}
+        isTablet={isTablet}
+        onAccept={handleAcceptOpen}
+        onDecline={handleDeclineOpen}
+        onReschedule={handleReschedule}
+        onConclude={handleConcludeOpen}
+        onAbsence={handleAbsenceOpen}
+        onPress={handleCardPress}
+      />
+    ),
+    [
+      isNarrow,
+      isTablet,
+      handleAcceptOpen,
+      handleDeclineOpen,
+      handleReschedule,
+      handleConcludeOpen,
+      handleAbsenceOpen,
+      handleCardPress,
+    ]
+  );
+
+  const renderEmpty = useCallback(
+    () => (
+      <View style={[styles.emptyContainer, isTablet && styles.emptyContainerTablet]}>
+        <View style={styles.emptyIconWrapper}>
+          <CalendarXIcon size={48} color="#9ca3af" />
+        </View>
+        <Text style={styles.emptyTitle}>Nenhum agendamento encontrado</Text>
+        <Text style={styles.emptyText}>
+          Não encontramos solicitações com os filtros selecionados ou ainda não há agendamentos.
+        </Text>
+        {hasFilters && (
+          <TouchableOpacity style={styles.clearBtn} onPress={clearFilters} activeOpacity={0.8}>
+            <RefreshIcon size={14} color="#ffffff" />
+            <Text style={styles.clearBtnText}>Limpar filtros</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+    ),
+    [isTablet, hasFilters, clearFilters]
+  );
+
+  const renderFooter = useCallback(() => {
     if (!loadingMore) return <View style={{ height: 80 }} />;
     return (
       <View style={{ paddingVertical: 20, alignItems: 'center', justifyContent: 'center' }}>
         <ActivityIndicator size="small" color="#192633" />
       </View>
     );
-  };
+  }, [loadingMore]);
+
+  const selectedStudentName = useMemo(
+    () =>
+      activeModal === 'qr_scanner'
+        ? appointments.find((a) => a.agendamentoId === selectedId)?.nome
+        : undefined,
+    [activeModal, appointments, selectedId]
+  );
 
   return (
     <View style={styles.screen}>
@@ -750,22 +813,18 @@ export default function CheckScheduleScreen() {
           {!isPanelOpen && (
             <View style={styles.toggleRow}>
               <TouchableOpacity
-                style={[styles.togglePanelBtn, styles.togglePanelBtnFlex, isPanelOpen && styles.togglePanelBtnActive]}
+                style={[styles.togglePanelBtn, styles.togglePanelBtnFlex]}
                 onPress={togglePanel}
                 activeOpacity={0.8}
               >
-                <SlidersIcon size={16} color={isPanelOpen ? '#1a1a1a' : '#ffffff'} />
-                <Text style={[styles.togglePanelBtnText, isPanelOpen && styles.togglePanelBtnTextActive]}>
-                  Filtros e KPIs
-                </Text>
-                {hasFilters && !isPanelOpen && (
+                <SlidersIcon size={16} color="#ffffff" />
+                <Text style={styles.togglePanelBtnText}>Filtros e KPIs</Text>
+                {hasFilters && (
                   <View style={styles.activeFilterBadge}>
                     <Text style={styles.activeFilterBadgeText}>{activeFiltersCount}</Text>
                   </View>
                 )}
-                <Animated.View style={{ transform: [{ rotate: rotateChevron }] }}>
-                  <ChevronDownIcon size={16} color={isPanelOpen ? '#1a1a1a' : '#ffffff'} />
-                </Animated.View>
+                <ChevronDownIcon size={16} color="#ffffff" />
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -776,39 +835,30 @@ export default function CheckScheduleScreen() {
                 onPress={() => setIsCalendarModalOpen(true)}
                 activeOpacity={0.8}
               >
-                <CalendarIcon size={18} color={hasDateFilter ? '#ffffff' : '#ffffff'} />
+                <CalendarIcon size={18} color="#ffffff" />
               </TouchableOpacity>
             </View>
           )}
 
-          <Animated.View
-            style={[
-              styles.collapsibleContent,
-              {
-                maxHeight: panelMaxHeight,
-                opacity: panelOpacity,
-                transform: [{ translateY: panelTranslateY }],
-              },
-            ]}
-          >
+          {isPanelOpen && (
             <View style={styles.collapsibleInner}>
               {isTablet ? (
                 <View style={styles.kpiRowTablet}>
                   <KpiCard
                     title="TOTAL PENDENTE"
-                    value={kpis?.totalPendente ?? 0}
+                    value={kpis.totalPendente}
                     color="#F59E0B"
                     style={styles.kpiCardTablet}
                   />
                   <KpiCard
                     title="RESPONDIDOS"
-                    value={kpis?.totalRespondido ?? 0}
+                    value={kpis.totalRespondido}
                     color="#009664"
                     style={styles.kpiCardTablet}
                   />
                   <KpiCard
                     title="CANCELADOS NO MÊS ATUAL"
-                    value={kpis?.totalCanceladoPorMesAtual ?? 0}
+                    value={kpis.totalCanceladoPorMesAtual}
                     color="#960000"
                     style={styles.kpiCardTablet}
                   />
@@ -818,20 +868,20 @@ export default function CheckScheduleScreen() {
                   <View style={styles.kpiMobileRowTop}>
                     <KpiCard
                       title="TOTAL PENDENTE"
-                      value={kpis?.totalPendente ?? 0}
+                      value={kpis.totalPendente}
                       color="#F59E0B"
                       style={styles.kpiCardHalf}
                     />
                     <KpiCard
                       title="RESPONDIDOS"
-                      value={kpis?.totalRespondido ?? 0}
+                      value={kpis.totalRespondido}
                       color="#009664"
                       style={styles.kpiCardHalf}
                     />
                   </View>
                   <KpiCard
                     title="CANCELADOS NO MÊS ATUAL"
-                    value={kpis?.totalCanceladoPorMesAtual ?? 0}
+                    value={kpis.totalCanceladoPorMesAtual}
                     color="#960000"
                     style={styles.kpiCardFull}
                   />
@@ -847,43 +897,36 @@ export default function CheckScheduleScreen() {
                 onClear={clearFilters}
                 hasDateFilter={hasDateFilter}
                 activeDateLabel={activeDateLabel}
-                onClearDate={() => {
-                  setSelectedDateRange({ start: '', end: '' });
-                }}
+                onClearDate={clearDateFilter}
               />
 
-              {isPanelOpen && (
-                <View style={styles.toggleRow}>
-                  <TouchableOpacity
-                    style={[styles.togglePanelBtn, styles.togglePanelBtnFlex, styles.togglePanelBtnActive]}
-                    onPress={togglePanel}
-                    activeOpacity={0.8}
-                  >
-                    <SlidersIcon size={16} color="#1a1a1a" />
-                    <Text style={[styles.togglePanelBtnText, styles.togglePanelBtnTextActive]}>
-                      Filtros e KPIs
-                    </Text>
-                    <Animated.View style={{ transform: [{ rotate: rotateChevron }] }}>
-                      <ChevronDownIcon size={16} color="#1a1a1a" />
-                    </Animated.View>
-                  </TouchableOpacity>
+              <View style={styles.toggleRow}>
+                <TouchableOpacity
+                  style={[styles.togglePanelBtn, styles.togglePanelBtnFlex, styles.togglePanelBtnActive]}
+                  onPress={togglePanel}
+                  activeOpacity={0.8}
+                >
+                  <SlidersIcon size={16} color="#1a1a1a" />
+                  <Text style={[styles.togglePanelBtnText, styles.togglePanelBtnTextActive]}>
+                    Filtros e KPIs
+                  </Text>
+                  <ChevronUpIcon size={16} color="#1a1a1a" />
+                </TouchableOpacity>
 
-                  <TouchableOpacity
-                    style={[
-                      styles.calendarToggleBtn,
-                      styles.calendarToggleBtnPanelOpen,
-                      hasDateFilter && styles.calendarToggleBtnActive,
-                    ]}
-                    onPress={() => setIsCalendarModalOpen(true)}
-                    activeOpacity={0.8}
-                  >
-                    <CalendarIcon size={18} color="#1a1a1a" />
-                  </TouchableOpacity>
-                </View>
-              )}
-
+                <TouchableOpacity
+                  style={[
+                    styles.calendarToggleBtn,
+                    styles.calendarToggleBtnPanelOpen,
+                    hasDateFilter && styles.calendarToggleBtnActive,
+                  ]}
+                  onPress={() => setIsCalendarModalOpen(true)}
+                  activeOpacity={0.8}
+                >
+                  <CalendarIcon size={18} color="#1a1a1a" />
+                </TouchableOpacity>
+              </View>
             </View>
-          </Animated.View>
+          )}
         </View>
       </ScreenHeader>
 
@@ -894,105 +937,104 @@ export default function CheckScheduleScreen() {
       ) : (
         <FlatList
           ref={flatListRef}
-          data={appointments ?? []}
-          keyExtractor={(item) => {
-            const id = item?.agendamentoId ?? (item as any)?.idAgendamento ?? (item as any)?.id;
-            if (id !== undefined && id !== null) {
-              return `appointment-${id}`;
-            }
-            return `appointment-${item?.dataInicio ?? ''}-${item?.nome ?? ''}`;
-          }}
-          renderItem={({ item }) => (
-            <AppointmentCard
-              card={item}
-              isNarrow={isNarrow}
-              isTablet={isTablet}
-              onAccept={(id) => openModal('accept', id)}
-              onDecline={(id) => openModal('decline', id)}
-              onReschedule={handleReschedule}
-              onConclude={(id) => openModal('qr_scanner', id)}
-              onAbsence={(id) => openModal('absence', id)}
-              onPress={handleCardPress}
-            />
-          )}
-          contentContainerStyle={(appointments?.length ?? 0) === 0 ? styles.emptyListContent : styles.listContent}
+          data={appointments}
+          keyExtractor={requestKeyExtractor}
+          renderItem={renderItem}
+          contentContainerStyle={appointments.length === 0 ? styles.emptyListContent : styles.listContent}
           ListEmptyComponent={renderEmpty}
           ListFooterComponent={renderFooter}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#192633']} />}
           onEndReached={onLoadMore}
           onEndReachedThreshold={0.3}
           onScroll={handleScroll}
-          scrollEventThrottle={16}
+          scrollEventThrottle={100}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={5}
         />
       )}
 
       {showScrollTop && (
-        <Animated.View
+        <View
           style={[
             styles.scrollTopBtnContainer,
-            { opacity: fadeScrollTop, bottom: Math.max(insets.bottom, 16) + 80 },
+            { bottom: Math.max(insets.bottom, 16) + 80 },
           ]}
         >
           <TouchableOpacity style={styles.scrollTopBtn} onPress={scrollToTop} activeOpacity={0.85}>
             <ChevronUpIcon size={22} color="#ffffff" />
           </TouchableOpacity>
-        </Animated.View>
+        </View>
       )}
 
-      <ConfirmModal
-        visible={activeModal === 'accept'}
-        title="Aceitar Agendamento"
-        content="Tem certeza que deseja aceitar este agendamento?"
-        confirmText="Aceitar agendamento"
-        onConfirm={handleAcceptConfirm}
-        onClose={closeModal}
-      />
+      {activeModal === 'accept' && (
+        <ConfirmModal
+          visible={true}
+          title="Aceitar Agendamento"
+          content="Tem certeza que deseja aceitar este agendamento?"
+          confirmText="Aceitar agendamento"
+          onConfirm={handleAcceptConfirm}
+          onClose={closeModal}
+        />
+      )}
 
-      <ConfirmModal
-        visible={activeModal === 'decline'}
-        title="Recusar Agendamento"
-        content="Tem certeza que deseja recusar este agendamento?"
-        confirmText="Recusar agendamento"
-        isDestructive
-        onConfirm={handleDeclineConfirm}
-        onClose={closeModal}
-      />
+      {activeModal === 'decline' && (
+        <ConfirmModal
+          visible={true}
+          title="Recusar Agendamento"
+          content="Tem certeza que deseja recusar este agendamento?"
+          confirmText="Recusar agendamento"
+          isDestructive
+          onConfirm={handleDeclineConfirm}
+          onClose={closeModal}
+        />
+      )}
 
-      <QRCodeScannerModal
-        visible={activeModal === 'qr_scanner'}
-        appointmentId={selectedId}
-        studentName={(appointments ?? []).find((a) => a.agendamentoId === selectedId)?.nome}
-        onClose={closeModal}
-        onSuccess={() => {
-          setActiveModal('conclude');
-        }}
-      />
+      {activeModal === 'qr_scanner' && (
+        <QRCodeScannerModal
+          visible={true}
+          appointmentId={selectedId}
+          studentName={selectedStudentName}
+          onClose={closeModal}
+          onSuccess={() => {
+            setActiveModal('conclude');
+          }}
+        />
+      )}
 
-      <ConcludeAppointmentModal
-        visible={activeModal === 'conclude'}
-        onClose={closeModal}
-        onSubmit={handleConcludeSubmit}
-      />
+      {activeModal === 'conclude' && (
+        <ConcludeAppointmentModal
+          visible={true}
+          onClose={closeModal}
+          onSubmit={handleConcludeSubmit}
+        />
+      )}
 
-      <RegisterAbsenceModal
-        visible={activeModal === 'absence'}
-        onClose={closeModal}
-        onSubmit={handleAbsenceSubmit}
-      />
+      {activeModal === 'absence' && (
+        <RegisterAbsenceModal
+          visible={true}
+          onClose={closeModal}
+          onSubmit={handleAbsenceSubmit}
+        />
+      )}
 
-      <SuccessModal
-        visible={!!successInfo}
-        title={successInfo?.title}
-        content={successInfo?.content}
-        onClose={() => setSuccessInfo(null)}
-      />
+      {successInfo && (
+        <SuccessModal
+          visible={true}
+          title={successInfo.title}
+          content={successInfo.content}
+          onClose={() => setSuccessInfo(null)}
+        />
+      )}
 
-      <ErrorModal
-        visible={!!errorInfo}
-        title={errorInfo?.title}
-        content={errorInfo?.content}
-        onClose={() => setErrorInfo(null)}
-      />
+      {errorInfo && (
+        <ErrorModal
+          visible={true}
+          title={errorInfo.title}
+          content={errorInfo.content}
+          onClose={() => setErrorInfo(null)}
+        />
+      )}
 
       {isRescheduleModalOpen && rescheduleTargetId !== null && (
         <NewEvent
@@ -1010,23 +1052,27 @@ export default function CheckScheduleScreen() {
           goToNextStep={!isPersonal}
           openModalExtern={handleSuccessReschedule}
           errorModal={(t, m) => setErrorInfo({ title: t, content: m })}
-          typeUser={roles || []}
+          typeUser={roles ?? EMPTY_ROLES}
         />
       )}
 
-      <NotificationCenterModal
-        visible={isNotificationModalVisible}
-        onClose={() => setIsNotificationModalVisible(false)}
-      />
+      {isNotificationModalVisible && (
+        <NotificationCenterModal
+          visible={true}
+          onClose={() => setIsNotificationModalVisible(false)}
+        />
+      )}
 
-      <DateRangePickerModal
-        visible={isCalendarModalOpen}
-        initialRange={selectedDateRange}
-        onClose={() => setIsCalendarModalOpen(false)}
-        onApply={(range) => {
-          setSelectedDateRange(range);
-        }}
-      />
+      {isCalendarModalOpen && (
+        <DateRangePickerModal
+          visible={true}
+          initialRange={selectedDateRange}
+          onClose={() => setIsCalendarModalOpen(false)}
+          onApply={(range) => {
+            setSelectedDateRange(range);
+          }}
+        />
+      )}
     </View>
   );
 }

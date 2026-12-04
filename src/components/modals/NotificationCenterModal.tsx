@@ -1,23 +1,88 @@
-import React from 'react';
+import React, { memo, useCallback, useEffect } from 'react';
 import {
   Modal,
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
+  FlatList,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Bell, CheckCheck, Trash2, X, User, Award } from 'lucide-react-native';
 import { useNotifications } from '../../contexts/NotificationContext';
-import type { NotificationRecipient } from '../../services/notificationService';
+import type { AppNotificationItem, NotificationRecipient } from '../../services/notificationService';
 
 type Props = {
   visible: boolean;
   onClose: () => void;
 };
 
+const RECIPIENT_BADGE_CONFIG = {
+  aluno: { label: 'Para Aluno', bg: '#EAFBF1', color: '#127B49' },
+  personal: { label: 'Para Personal', bg: '#F3E8FF', color: '#7E22CE' },
+  geral: { label: 'Geral', bg: '#EEF4FF', color: '#1D4ED8' },
+} as const;
+
+const NotificationItemCard = memo(function NotificationItemCard({
+  item,
+  onMarkAsRead,
+}: {
+  item: AppNotificationItem;
+  onMarkAsRead: (id: string) => void;
+}) {
+  const recipient = (item.recipientCategory || item.recipient) as NotificationRecipient;
+  const badge =
+    recipient === 'aluno'
+      ? RECIPIENT_BADGE_CONFIG.aluno
+      : recipient === 'personal'
+        ? RECIPIENT_BADGE_CONFIG.personal
+        : RECIPIENT_BADGE_CONFIG.geral;
+
+  return (
+    <TouchableOpacity
+      style={[styles.notificationCard, !item.read && styles.unreadCard]}
+      onPress={() => onMarkAsRead(item.id)}
+      activeOpacity={0.9}
+    >
+      <View style={styles.cardTopRow}>
+        <View style={[styles.recipientBadge, { backgroundColor: badge.bg }]}>
+          {recipient === 'aluno' ? (
+            <User size={12} color={badge.color} />
+          ) : recipient === 'personal' ? (
+            <Award size={12} color={badge.color} />
+          ) : (
+            <Bell size={12} color={badge.color} />
+          )}
+          <Text style={[styles.recipientText, { color: badge.color }]}>
+            {badge.label}
+          </Text>
+        </View>
+        <Text style={styles.timestamp}>{item.timestamp}</Text>
+      </View>
+
+      <Text style={styles.cardTitle}>{item.title}</Text>
+      <Text style={styles.cardBody}>{item.body}</Text>
+    </TouchableOpacity>
+  );
+});
+
+const notificationKeyExtractor = (item: AppNotificationItem) => String(item.id);
+const NotificationEmptyState = () => (
+  <View style={styles.emptyState}>
+    <Bell size={40} color="#CBD5E1" />
+    <Text style={styles.emptyTitle}>Nenhuma notificação</Text>
+    <Text style={styles.emptySubtitle}>
+      Suas atualizações sobre agendamentos e aulas aparecerão aqui.
+    </Text>
+  </View>
+);
+
 export default function NotificationCenterModal({ visible, onClose }: Props) {
+  if (!visible) return null;
+  return <NotificationCenterModalContent onClose={onClose} />;
+}
+
+function NotificationCenterModalContent({ onClose }: { onClose: () => void }) {
   const {
     notifications,
     unreadCount,
@@ -27,40 +92,19 @@ export default function NotificationCenterModal({ visible, onClose }: Props) {
     refreshNotifications,
   } = useNotifications();
 
-  React.useEffect(() => {
-    if (visible) {
-      refreshNotifications?.();
-    }
-  }, [visible, refreshNotifications]);
+  useEffect(() => {
+    refreshNotifications?.();
+  }, [refreshNotifications]);
 
-  const getRecipientBadge = (recipient: NotificationRecipient) => {
-    switch (recipient) {
-      case 'aluno':
-        return {
-          label: 'Para Aluno',
-          bg: '#EAFBF1',
-          color: '#127B49',
-          icon: <User size={12} color="#127B49" />,
-        };
-      case 'personal':
-        return {
-          label: 'Para Personal',
-          bg: '#F3E8FF',
-          color: '#7E22CE',
-          icon: <Award size={12} color="#7E22CE" />,
-        };
-      default:
-        return {
-          label: 'Geral',
-          bg: '#EEF4FF',
-          color: '#1D4ED8',
-          icon: <Bell size={12} color="#1D4ED8" />,
-        };
-    }
-  };
+  const renderNotificationItem = useCallback(
+    ({ item }: { item: AppNotificationItem }) => (
+      <NotificationItemCard item={item} onMarkAsRead={markAsRead} />
+    ),
+    [markAsRead]
+  );
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <Modal visible={true} animationType="slide" transparent onRequestClose={onClose}>
       <SafeAreaView style={styles.modalOverlay}>
         <View style={styles.container}>
           {/* Cabeçalho */}
@@ -99,47 +143,19 @@ export default function NotificationCenterModal({ visible, onClose }: Props) {
             </View>
           </View>
 
-          {/* Lista de Notificações */}
-          <ScrollView
+          {/* Lista Virtualizada de Notificações */}
+          <FlatList
+            data={notifications}
+            keyExtractor={notificationKeyExtractor}
+            renderItem={renderNotificationItem}
+            ListEmptyComponent={NotificationEmptyState}
             style={styles.list}
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
-          >
-            {notifications.length === 0 ? (
-              <View style={styles.emptyState}>
-                <Bell size={40} color="#CBD5E1" />
-                <Text style={styles.emptyTitle}>Nenhuma notificação</Text>
-                <Text style={styles.emptySubtitle}>
-                  Suas atualizações sobre agendamentos e aulas aparecerão aqui.
-                </Text>
-              </View>
-            ) : (
-              notifications.map((item) => {
-                const badge = getRecipientBadge((item.recipientCategory || item.recipient) as NotificationRecipient);
-                return (
-                  <TouchableOpacity
-                    key={item.id}
-                    style={[styles.notificationCard, !item.read && styles.unreadCard]}
-                    onPress={() => markAsRead(item.id)}
-                    activeOpacity={0.9}
-                  >
-                    <View style={styles.cardTopRow}>
-                      <View style={[styles.recipientBadge, { backgroundColor: badge.bg }]}>
-                        {badge.icon}
-                        <Text style={[styles.recipientText, { color: badge.color }]}>
-                          {badge.label}
-                        </Text>
-                      </View>
-                      <Text style={styles.timestamp}>{item.timestamp}</Text>
-                    </View>
-
-                    <Text style={styles.cardTitle}>{item.title}</Text>
-                    <Text style={styles.cardBody}>{item.body}</Text>
-                  </TouchableOpacity>
-                );
-              })
-            )}
-          </ScrollView>
+            initialNumToRender={10}
+            maxToRenderPerBatch={10}
+            windowSize={5}
+          />
         </View>
       </SafeAreaView>
     </Modal>

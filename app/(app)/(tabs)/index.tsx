@@ -1,17 +1,14 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { memo, useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from "react-native";
 import { useRouter } from "expo-router";
-import { QrCode, Sparkles } from "lucide-react-native";
 import VoiceRecorderButton from "../../../src/components/VoiceRecorderButton";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../../src/contexts/AuthContext";
@@ -36,7 +33,9 @@ import {
 import { getTotalByClassType } from "../../../src/constants/overview";
 import { actualPlan as getActualPlan } from "../../../src/constants/products";
 import { appoitmentsCount, getPersonalHours } from "../../../src/constants/personal";
-import { findUserData } from "../../../src/constants/user";
+import { queryKeys } from "../../../src/constants/queryKeys";
+import { fetchUpcomingUnavailableDates, WEEKDAY_PT } from "../../../src/utils/availability";
+import { devWarn } from "../../../src/utils/logger";
 import type { AnaliseIa } from "../../../src/models/schedule";
 
 type Role = "aluno" | "personal" | "admin";
@@ -119,40 +118,32 @@ type ModalState = {
   description: string;
 };
 
-const STATUS_LABELS: Record<string, string> = {
-  APROVADO: "Aprovado",
-  PENDENTE_CLIENTE_APROVACAO: "Pendente aprovação do cliente",
-  PENDENTE_PERSONAL_APROVACAO: "Pendente aprovação do personal",
-  CONCLUIDO: "Concluído",
-  PENDENTE_PERSONAL_CONCLUIR: "Pendente conclusão do personal",
-  CANCELADO_CLIENTE: "Cancelado pelo cliente",
-  CANCELADO_PERSONAL: "Cancelado pelo personal",
-  AUSENCIA_CLIENTE: "Ausência do cliente",
-  AUSENCIA_PERSONAL: "Ausência do personal",
-};
+const EMPTY_APPOINTMENTS: AppointmentItem[] = [];
+const EMPTY_CALENDAR_EVENTS: CalendarEvent[] = [];
+const EMPTY_STRINGS: string[] = [];
 
-function getStatusLabel(status: string) {
-  return STATUS_LABELS[status] ?? status;
-}
+const DATE_FORMATTER = new Intl.DateTimeFormat("pt-BR", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+});
+
+const HOUR_FORMATTER = new Intl.DateTimeFormat("pt-BR", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
 
 function formatDate(dateISO: string) {
   const date = new Date(dateISO);
   if (Number.isNaN(date.getTime())) return "-";
-  return new Intl.DateTimeFormat("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(date);
+  return DATE_FORMATTER.format(date);
 }
 
 function formatHour(dateISO: string) {
   const date = new Date(dateISO);
   if (Number.isNaN(date.getTime())) return "--:--";
-  return new Intl.DateTimeFormat("pt-BR", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date);
+  return HOUR_FORMATTER.format(date);
 }
 
 function getApiList<T>(data: unknown): T[] {
@@ -284,7 +275,9 @@ function getDisabledDayNames(data: unknown) {
   );
 }
 
-function AppointmentRow({
+const AppointmentSeparator = () => <View style={styles.separator} />;
+
+const AppointmentRow = memo(function AppointmentRow({
   item,
   isAluno,
   onOpenAi,
@@ -310,6 +303,14 @@ function AppointmentRow({
 
   const time = `${formatHour(item.data)} - ${formatHour(item.datafim)}`;
 
+  const handleOpenAiPress = useCallback(() => {
+    onOpenAi?.(item);
+  }, [onOpenAi, item]);
+
+  const handleShowQrPress = useCallback(() => {
+    onShowQrCode?.(item);
+  }, [onShowQrCode, item]);
+
   return (
     <AppointmentCard
       agendamentoId={item.agendamentoId}
@@ -322,23 +323,25 @@ function AppointmentRow({
       address={address}
       analiseIa={item.analiseIa}
       isAluno={isAluno}
-      onOpenAi={item.analiseIa && onOpenAi ? () => onOpenAi(item) : undefined}
-      onShowQrCode={onShowQrCode ? () => onShowQrCode(item) : undefined}
+      onOpenAi={item.analiseIa && onOpenAi ? handleOpenAiPress : undefined}
+      onShowQrCode={onShowQrCode ? handleShowQrPress : undefined}
     />
   );
-}
+});
+
+const appointmentKeyExtractor = (item: AppointmentItem) => String(item.agendamentoId);
 
 export default function OverviewScreen({
   userRoles: propsUserRoles,
   actualPlan: propsActualPlan,
   classBalance: propsClassBalance,
-  appointments: propsAppointments = [],
-  calendarEvents: propsCalendarEvents = [],
-  disabledDays = [],
+  appointments: propsAppointments = EMPTY_APPOINTMENTS,
+  calendarEvents: propsCalendarEvents = EMPTY_CALENDAR_EVENTS,
+  disabledDays = EMPTY_STRINGS,
   pendingAppointments: propsPendingAppointments,
   todayAppointments: propsTodayAppointments,
   loading: propsLoading = false,
-  availableHours = [],
+  availableHours = EMPTY_STRINGS,
   onGoPackages,
   onNewEvent,
 }: Partial<OverviewNativeProps> = {}) {
@@ -364,35 +367,52 @@ export default function OverviewScreen({
   const [popupModalVisible, setPopupModalVisible] = useState(false);
   const [popupDate, setPopupDate] = useState("");
   const [popupAppointments, setPopupAppointments] = useState<PopupAppointment[]>([]);
-  const [unavailableDates, setUnavailableDates] = useState<string[]>([]);
+
+  const todayDate = useMemo(() => getTodayDate(), []);
 
   const appointmentsQuery = useQuery({
-    queryKey: ["overview", "appointments"],
+    queryKey: queryKeys.overviewAppointments,
     queryFn: () => findUserAppointments(),
     select: (response: ApiResponse<unknown>) => normalizeAppointments(response.data),
     enabled: isAuthenticated,
+    staleTime: 60_000,
     retry: false,
   });
 
   const calendarQuery = useQuery({
-    queryKey: ["overview", "calendar"],
+    queryKey: queryKeys.overviewCalendar,
     queryFn: () => appointmentAtCalendar(),
     select: (response: ApiResponse<unknown>) => getApiList<CalendarEvent>(response.data),
     enabled: isAuthenticated,
+    staleTime: 60_000,
     retry: false,
   });
 
-  const calendarAppointmentDetailsQuery = useQuery({
-    queryKey: [
-      "overview",
-      "calendarAppointmentDetails",
-      calendarQuery.data?.map((event) => event.agendamentoId).filter(Boolean),
-    ],
-    queryFn: async () => {
-      const ids = (calendarQuery.data ?? [])
+  const calendarEventIds = useMemo(
+    () =>
+      (calendarQuery.data ?? [])
         .map((event) => event.agendamentoId)
-        .filter((id): id is number => id !== undefined);
-      const responses = await Promise.all(ids.map((id) => findAppointmentById(id)));
+        .filter((id): id is number => id !== undefined),
+    [calendarQuery.data]
+  );
+
+  const calendarEventIdsKey = useMemo(
+    () => calendarEventIds.join(","),
+    [calendarEventIds]
+  );
+
+  const calendarAppointmentDetailsQuery = useQuery({
+    queryKey: queryKeys.overviewCalendarDetails(calendarEventIdsKey),
+    queryFn: async () => {
+      const responses = await Promise.all(
+        calendarEventIds.map((id) =>
+          queryClient.fetchQuery({
+            queryKey: queryKeys.appointmentDetails(id),
+            queryFn: () => findAppointmentById(id),
+            staleTime: 60_000,
+          })
+        )
+      );
       return responses
         .map((response) => normalizeAppointment(response.data))
         .filter((item): item is AppointmentItem => item !== null);
@@ -401,50 +421,55 @@ export default function OverviewScreen({
       isAuthenticated &&
       appointmentsQuery.isFetched &&
       (appointmentsQuery.data?.length ?? 0) === 0 &&
-      (calendarQuery.data ?? []).some((event) => event.agendamentoId !== undefined),
+      calendarEventIds.length > 0,
+    staleTime: 60_000,
     retry: false,
   });
 
   const planQuery = useQuery({
-    queryKey: ["overview", "actualPlan"],
+    queryKey: queryKeys.overviewActualPlan,
     queryFn: () => getActualPlan(),
     select: (response: ApiResponse<unknown>) => normalizePlan(response.data),
     enabled: isAuthenticated && isAluno && !propsActualPlan,
+    staleTime: 5 * 60_000,
     retry: false,
   });
 
   const classBalanceQuery = useQuery({
-    queryKey: ["overview", "classBalance"],
+    queryKey: queryKeys.overviewClassBalance,
     queryFn: getTotalByClassType,
     select: (data: unknown) => normalizeClassBalance(data),
     enabled: isAuthenticated && isAluno && !propsClassBalance,
+    staleTime: 60_000,
     retry: false,
   });
 
   const todayAppointmentsQuery = useQuery({
-    queryKey: ["overview", "todayAppointments", getTodayDate()],
-    queryFn: () => appoitmentsCount({ status: "APROVADO", data: getTodayDate() }),
+    queryKey: queryKeys.overviewTodayAppointments(todayDate),
+    queryFn: () => appoitmentsCount({ status: "APROVADO", data: todayDate }),
     select: (response: ApiResponse<number>) => {
       const val = response?.data;
       return typeof val === "number" ? val : Number(val) || 0;
     },
     enabled: isAuthenticated && !isAluno,
+    staleTime: 60_000,
     retry: false,
   });
 
   const pendingAppointmentsQuery = useQuery({
-    queryKey: ["overview", "pendingAppointments"],
+    queryKey: queryKeys.overviewPendingAppointments,
     queryFn: () => appoitmentsCount({ status: "PENDENTE_PERSONAL_APROVACAO" }),
     select: (response: ApiResponse<number>) => {
       const val = response?.data;
       return typeof val === "number" ? val : Number(val) || 0;
     },
     enabled: isAuthenticated && !isAluno,
+    staleTime: 60_000,
     retry: false,
   });
 
   const personalQuery = useQuery({
-    queryKey: ["overview", "personal", isAluno],
+    queryKey: queryKeys.personalList(isAluno),
     queryFn: getPersonalList,
     select: (response: ApiResponse<unknown>) => {
       return getNumericId(
@@ -452,23 +477,29 @@ export default function OverviewScreen({
       );
     },
     enabled: isAuthenticated && isAluno,
+    staleTime: 5 * 60_000,
     retry: false,
   });
 
   const disabledDaysQuery = useQuery({
-    queryKey: ["overview", "disabledDays", personalQuery.data],
+    queryKey: queryKeys.disabledDays(personalQuery.data),
     queryFn: () => disabledPersonalDays(personalQuery.data!),
     select: (response: ApiResponse<unknown>) =>
       getDisabledDayNames(response.data),
     enabled: isAuthenticated && isAluno && personalQuery.data !== undefined,
+    staleTime: 5 * 60_000,
     retry: false,
   });
 
-  const displayedAppointments = propsAppointments.length
-    ? propsAppointments
-    : appointmentsQuery.data?.length
-      ? appointmentsQuery.data
-      : calendarAppointmentDetailsQuery.data ?? [];
+  const displayedAppointments = useMemo(
+    () =>
+      propsAppointments.length
+        ? propsAppointments
+        : appointmentsQuery.data?.length
+          ? appointmentsQuery.data
+          : calendarAppointmentDetailsQuery.data ?? EMPTY_APPOINTMENTS,
+    [propsAppointments, appointmentsQuery.data, calendarAppointmentDetailsQuery.data]
+  );
   // Usa SEMPRE o endpoint /agendamentos/calendario como fonte dos marcadores do
   // calendário (dots). Esse endpoint é controlado pelo backend e devolve apenas
   // os agendamentos que devem aparecer no calendário — sem histórico completo.
@@ -477,7 +508,7 @@ export default function OverviewScreen({
       return propsCalendarEvents;
     }
 
-    const source: CalendarEvent[] = calendarQuery.data ?? [];
+    const source: CalendarEvent[] = calendarQuery.data ?? EMPTY_CALENDAR_EVENTS;
 
     const seen = new Set<number>();
     return source.filter((ev) => {
@@ -498,58 +529,30 @@ export default function OverviewScreen({
     propsTodayAppointments === undefined && todayAppointmentsQuery.isLoading;
   const isPendingLoading =
     propsPendingAppointments === undefined && pendingAppointmentsQuery.isLoading;
-  const calendarDisabledDays = disabledDays.length
-    ? disabledDays
-    : disabledDaysQuery.data ?? [];
+  const calendarDisabledDays = useMemo(
+    () => (disabledDays.length ? disabledDays : disabledDaysQuery.data ?? EMPTY_STRINGS),
+    [disabledDays, disabledDaysQuery.data]
+  );
 
-  // Checa disponibilidade dos próximos 14 dias para bloquear datas sem horário (apenas aluno)
-  useEffect(() => {
-    let isMounted = true;
-    async function checkUpcomingAvailability() {
-      if (!isAluno) return;
-      const pid = personalQuery.data;
-      if (!pid) return;
+  const disabledDaysKey = useMemo(
+    () => [...calendarDisabledDays].sort().join(","),
+    [calendarDisabledDays]
+  );
 
-      const datesToDisable: string[] = [];
-      const base = new Date();
-      const promises = [];
+  // Checa disponibilidade dos próximos 14 dias (cacheado via React Query e compartilhado com Schedule)
+  const upcomingAvailabilityQuery = useQuery({
+    queryKey: queryKeys.upcomingAvailability(personalQuery.data, disabledDaysKey),
+    queryFn: () => fetchUpcomingUnavailableDates(personalQuery.data!, calendarDisabledDays),
+    enabled:
+      isAuthenticated &&
+      isAluno &&
+      personalQuery.data !== undefined &&
+      (disabledDays.length > 0 || disabledDaysQuery.isFetched),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
 
-      for (let i = 1; i <= 14; i++) {
-        const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
-        const y = d.getFullYear();
-        const m = String(d.getMonth() + 1).padStart(2, '0');
-        const dayStr = String(d.getDate()).padStart(2, '0');
-        const isoDate = `${y}-${m}-${dayStr}`;
-
-        const WEEKDAY_PT: Record<number, string> = {
-          0: 'domingo', 1: 'segunda', 2: 'terca', 3: 'quarta', 4: 'quinta', 5: 'sexta', 6: 'sabado',
-        };
-        const weekday = WEEKDAY_PT[d.getDay()];
-        if (calendarDisabledDays.includes(weekday)) continue;
-
-        promises.push(
-          getPersonalHours(pid, isoDate, 'PRESENCIAL')
-            .then((res) => {
-              const hours = res.data;
-              if (!Array.isArray(hours) || hours.length === 0) {
-                datesToDisable.push(isoDate);
-              }
-            })
-            .catch(() => {})
-        );
-      }
-
-      await Promise.all(promises);
-      if (isMounted && datesToDisable.length > 0) {
-        setUnavailableDates((prev) => Array.from(new Set([...prev, ...datesToDisable])));
-      }
-    }
-
-    checkUpcomingAvailability();
-    return () => {
-      isMounted = false;
-    };
-  }, [personalQuery.data, calendarDisabledDays]);
+  const unavailableDates = upcomingAvailabilityQuery.data ?? EMPTY_STRINGS;
   const loading =
     propsLoading ||
     appointmentsQuery.isLoading ||
@@ -559,7 +562,7 @@ export default function OverviewScreen({
       ? planQuery.isLoading || classBalanceQuery.isLoading
       : todayAppointmentsQuery.isLoading || pendingAppointmentsQuery.isLoading);
 
-  function handleOpenQr(item: AppointmentItem) {
+  const handleOpenQr = useCallback((item: AppointmentItem) => {
     const address = [
       item.endereco?.logradouro,
       item.endereco?.numero,
@@ -576,22 +579,22 @@ export default function OverviewScreen({
       address: address || "Local a combinar",
     });
     setQrModalVisible(true);
-  }
+  }, []);
   const headerTitle = isAluno ? "Meu painel" : "Painel de agendamentos";
   const headerSubtitle = isAluno
     ? "Acompanhe seu plano e saldo disponível"
     : "Gerencie as aulas do dia e solicitações pendentes";
 
-  function handleOpenAi(item: AppointmentItem) {
+  const handleOpenAi = useCallback((item: AppointmentItem) => {
     setSelectedAiAppointment(item);
     setAiModalVisible(true);
-  }
+  }, []);
 
-  function openError(title: string, description: string) {
+  const openError = useCallback((title: string, description: string) => {
     setModal({ visible: true, title, description });
-  }
+  }, []);
 
-  async function handleCalendarDayPress(date: string) {
+  const handleCalendarDayPress = useCallback(async (date: string) => {
     setSelectedDate(date);
 
     // 1. Busca agendamentos do dia em displayedAppointments
@@ -600,11 +603,11 @@ export default function OverviewScreen({
     );
 
     // 2. Se não encontrou em displayedAppointments, verifica se há eventos no calendário (dots)
-    const calendarEventsForDay = (calendarQuery.data ?? []).filter(
+    const calendarEventsForDay = (calendarQuery.data ?? EMPTY_CALENDAR_EVENTS).filter(
       (ev: CalendarEvent) => ev.data?.split("T")[0] === date
     );
 
-    // 3. Se há eventos no calendário para este dia, busca detalhes completos via API
+    // 3. Se há eventos no calendário para este dia, busca detalhes completos via React Query cache
     if (dayAppointments.length === 0 && calendarEventsForDay.length > 0) {
       const ids = calendarEventsForDay
         .map((ev) => ev.agendamentoId)
@@ -615,7 +618,11 @@ export default function OverviewScreen({
           const responses = await Promise.all(
             ids.map(async (id) => {
               try {
-                const res = await findAppointmentById(id);
+                const res = await queryClient.fetchQuery({
+                  queryKey: queryKeys.appointmentDetails(id),
+                  queryFn: () => findAppointmentById(id),
+                  staleTime: 60_000,
+                });
                 return normalizeAppointment(res.data);
               } catch {
                 return null;
@@ -629,7 +636,7 @@ export default function OverviewScreen({
             dayAppointments = valid;
           }
         } catch (e) {
-          console.warn("Erro ao buscar detalhes dos agendamentos do dia:", e);
+          devWarn("Erro ao buscar detalhes dos agendamentos do dia:", e);
         }
       }
 
@@ -652,7 +659,11 @@ export default function OverviewScreen({
       try {
         const startOfDayStr = `${date}T00:00:00`;
         const endOfDayStr = `${date}T23:59:59`;
-        const res = await findPersonalRequests(0, "10", startOfDayStr, endOfDayStr);
+        const res = await queryClient.fetchQuery({
+          queryKey: ["overview", "dayRequests", date],
+          queryFn: () => findPersonalRequests(0, "10", startOfDayStr, endOfDayStr),
+          staleTime: 60_000,
+        });
         const content = res?.data?.content || res?.data || [];
         if (Array.isArray(content) && content.length > 0) {
           const mapped = content
@@ -663,14 +674,13 @@ export default function OverviewScreen({
           }
         }
       } catch (err) {
-        console.warn("Erro ao buscar solicitações do personal para a data:", err);
+        devWarn("Erro ao buscar solicitações do personal para a data:", err);
       }
     }
 
     // 5. Se após todas as tentativas NÃO houver agendamentos para este dia:
     if (dayAppointments.length === 0) {
       if (!isAluno) {
-        // Usuário diferente de aluno (Personal/Admin): abre o popup para ver o dia (estado vazio com opção de fechar)
         setPopupDate(date);
         setPopupAppointments([]);
         setPopupModalVisible(true);
@@ -678,7 +688,6 @@ export default function OverviewScreen({
       }
 
       // Aluno tentando marcar em dia sem agendamento:
-      // 1. Validação de 24 horas: o aluno só pode marcar aula depois de 24h (a partir de amanhã)
       const parts = date.split("-").map(Number);
       if (parts.length === 3) {
         const clickedDateStart = new Date(parts[0], parts[1] - 1, parts[2]);
@@ -693,16 +702,6 @@ export default function OverviewScreen({
           return;
         }
 
-        // 2. Validação de dias da semana em que o personal não atende
-        const WEEKDAY_PT: Record<number, string> = {
-          0: "domingo",
-          1: "segunda",
-          2: "terca",
-          3: "quarta",
-          4: "quinta",
-          5: "sexta",
-          6: "sabado",
-        };
         const weekday = WEEKDAY_PT[clickedDateStart.getDay()];
         if (calendarDisabledDays.includes(weekday)) {
           openError(
@@ -713,13 +712,11 @@ export default function OverviewScreen({
         }
       }
 
-      // 3. Validação de plano ativo
       if (!actualPlan) {
         openError("Erro", "Você precisa ter um plano ativo para agendar uma aula.");
         return;
       }
 
-      // 4. Validação de saldo de aulas
       const hasBalance =
         (classBalance?.saldoPresencial ?? 0) > 0 ||
         (classBalance?.saldoFuncional ?? 0) > 0 ||
@@ -733,7 +730,6 @@ export default function OverviewScreen({
         return;
       }
 
-      // 5. Validação de disponibilidade de horários do personal
       if (personalQuery.data) {
         getPersonalHours(personalQuery.data, date, "PRESENCIAL")
           .then((res) => {
@@ -793,13 +789,23 @@ export default function OverviewScreen({
     setPopupDate(date);
     setPopupAppointments(mappedAppointments);
     setPopupModalVisible(true);
-  }
+  }, [
+    displayedAppointments,
+    calendarQuery.data,
+    queryClient,
+    isAluno,
+    calendarDisabledDays,
+    actualPlan,
+    classBalance,
+    personalQuery.data,
+    openError,
+  ]);
 
   function handleModalAction() {
     setModal((previous) => ({ ...previous, visible: false }));
   }
 
-  function handleNewEvent() {
+  const handleNewEvent = useCallback(() => {
     if (!isAluno) {
       onNewEvent?.();
       return;
@@ -825,12 +831,85 @@ export default function OverviewScreen({
 
     setSelectedDate(undefined);
     setNewEventVisible(true);
-  }
+  }, [isAluno, onNewEvent, actualPlan, classBalance, openError]);
 
-  function handleScheduleSubmit(payload: NewEventPayload) {
-    void queryClient.invalidateQueries({ queryKey: ["overview"] });
-    onNewEvent?.(payload);
-  }
+  const handleScheduleSubmit = useCallback(
+    (payload: NewEventPayload) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.overview });
+      onNewEvent?.(payload);
+    },
+    [queryClient, onNewEvent]
+  );
+
+  const renderAppointmentItem = useCallback(
+    ({ item }: { item: AppointmentItem }) => (
+      <View style={styles.appointmentItemWrapper}>
+        <AppointmentRow
+          item={item}
+          isAluno={isAluno}
+          onOpenAi={handleOpenAi}
+          onShowQrCode={handleOpenQr}
+        />
+      </View>
+    ),
+    [isAluno, handleOpenAi, handleOpenQr]
+  );
+
+  const listHeaderComponent = useMemo(
+    () => (
+      <View style={styles.headerContent}>
+        {isAluno ? (
+          <OverviewCardPackageStatus
+            actualPlan={actualPlan}
+            onPackages={onGoPackages}
+          />
+        ) : null}
+
+        <Calendar
+          selectedDate={selectedDate}
+          calendarEvents={displayedCalendarEvents}
+          disabledDays={calendarDisabledDays}
+          disabledDates={unavailableDates}
+          onDayPress={handleCalendarDayPress}
+        />
+
+        <View style={styles.sectionCardHeader}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.cardTitle}>Agendamentos</Text>
+            {isAluno ? (
+              <Pressable style={styles.primaryButton} onPress={handleNewEvent}>
+                <Text style={styles.primaryButtonText}>+ Novo agendamento</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      </View>
+    ),
+    [
+      isAluno,
+      actualPlan,
+      onGoPackages,
+      selectedDate,
+      displayedCalendarEvents,
+      calendarDisabledDays,
+      unavailableDates,
+      handleCalendarDayPress,
+      handleNewEvent,
+    ]
+  );
+
+  const listEmptyComponent = useMemo(
+    () => (
+      <View style={styles.emptyCardBody}>
+        {loading ? (
+          <ActivityIndicator size="small" color="#0f567f" style={{ marginVertical: 14 }} />
+        ) : (
+          <Text style={styles.emptyText}>Nenhum agendamento encontrado.</Text>
+        )}
+      </View>
+    ),
+    [loading]
+  );
 
   return (
     <View style={styles.screen}>
@@ -883,79 +962,43 @@ export default function OverviewScreen({
         )}
       </ScreenHeader>
 
-      <ScrollView contentContainerStyle={styles.content}>
-        {isAluno ? (
-          <OverviewCardPackageStatus
-            actualPlan={actualPlan}
-            onPackages={onGoPackages}
-          />
-        ) : null}
-
-        <Calendar
-          selectedDate={selectedDate}
-          calendarEvents={displayedCalendarEvents}
-          disabledDays={calendarDisabledDays}
-          disabledDates={unavailableDates}
-          onDayPress={handleCalendarDayPress}
-        />
-
-        <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>Agendamentos</Text>
-            {isAluno ? (
-              <Pressable style={styles.primaryButton} onPress={handleNewEvent}>
-                <Text style={styles.primaryButtonText}>+ Novo agendamento</Text>
-              </Pressable>
-            ) : null}
-          </View>
-
-          {loading ? (
-            <ActivityIndicator size="small" color="#0f567f" style={{ marginVertical: 14 }} />
-          ) : displayedAppointments.length === 0 ? (
-            <Text style={styles.emptyText}>Nenhum agendamento encontrado.</Text>
-          ) : (
-            <FlatList
-              data={displayedAppointments}
-              keyExtractor={(item: AppointmentItem) => String(item.agendamentoId)}
-              style={styles.appointmentList}
-              contentContainerStyle={styles.appointmentListContent}
-              renderItem={({ item }: { item: AppointmentItem }) => (
-                <AppointmentRow
-                  item={item}
-                  isAluno={isAluno}
-                  onOpenAi={handleOpenAi}
-                  onShowQrCode={handleOpenQr}
-                />
-              )}
-              scrollEnabled={false}
-              ItemSeparatorComponent={() => <View style={styles.separator} />}
-            />
-          )}
-        </View>
-      </ScrollView>
+      <FlatList
+        data={loading ? EMPTY_APPOINTMENTS : displayedAppointments}
+        keyExtractor={appointmentKeyExtractor}
+        renderItem={renderAppointmentItem}
+        ListHeaderComponent={listHeaderComponent}
+        ListEmptyComponent={listEmptyComponent}
+        ItemSeparatorComponent={AppointmentSeparator}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={6}
+        maxToRenderPerBatch={6}
+        windowSize={5}
+      />
 
       {/* Modal de detalhes simples de agendamento */}
-      <Modal
-        transparent
-        animationType="fade"
-        visible={modal.visible}
-        onRequestClose={() => setModal((prev) => ({ ...prev, visible: false }))}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{modal.title}</Text>
-            <Text style={styles.modalDescription}>{modal.description}</Text>
-            <Pressable style={styles.modalButton} onPress={handleModalAction}>
-              <Text style={styles.modalButtonText}>Fechar</Text>
-            </Pressable>
+      {modal.visible && (
+        <Modal
+          transparent
+          animationType="fade"
+          visible={modal.visible}
+          onRequestClose={() => setModal((prev) => ({ ...prev, visible: false }))}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.modalCard}>
+              <Text style={styles.modalTitle}>{modal.title}</Text>
+              <Text style={styles.modalDescription}>{modal.description}</Text>
+              <Pressable style={styles.modalButton} onPress={handleModalAction}>
+                <Text style={styles.modalButtonText}>Fechar</Text>
+              </Pressable>
+            </View>
           </View>
-        </View>
-      </Modal>
+        </Modal>
+      )}
 
       {/* Modal de Agendamento com API integrada - apenas para visão de aluno */}
-      {isAluno && (
+      {isAluno && newEventVisible && (
         <NewEvent
-          key={`${newEventVisible}-${selectedDate ?? "new"}`}
           visible={newEventVisible}
           initialDate={selectedDate}
           availableHours={availableHours}
@@ -965,64 +1008,72 @@ export default function OverviewScreen({
       )}
 
       {/* PopupModal para visualização de agendamentos do dia */}
-      <PopupModal
-        visible={popupModalVisible}
-        date={popupDate}
-        appointments={popupAppointments}
-        canCreateNewEvent={isAluno}
-        onClose={() => setPopupModalVisible(false)}
-        onViewDetails={(item) => {
-          setPopupModalVisible(false);
-          router.push({
-            pathname: "/(app)/(tabs)/schedule-details",
-            params: { id: String(item.agendamentoId ?? item.id) },
-          });
-        }}
-        onNewEvent={() => {
-          setSelectedDate(popupDate);
-          setNewEventVisible(true);
-        }}
-        onShowQrCode={(item) => {
-          setSelectedQrAppointment({
-            id: item.agendamentoId ?? item.id,
-            name: item.name,
-            type: item.type,
-            start: item.start,
-            end: item.end,
-            address: item.address,
-          });
-          setPopupModalVisible(false);
-          setQrModalVisible(true);
-        }}
-      />
+      {popupModalVisible && (
+        <PopupModal
+          visible={popupModalVisible}
+          date={popupDate}
+          appointments={popupAppointments}
+          canCreateNewEvent={isAluno}
+          onClose={() => setPopupModalVisible(false)}
+          onViewDetails={(item) => {
+            setPopupModalVisible(false);
+            router.push({
+              pathname: "/(app)/(tabs)/schedule-details",
+              params: { id: String(item.agendamentoId ?? item.id) },
+            });
+          }}
+          onNewEvent={() => {
+            setSelectedDate(popupDate);
+            setNewEventVisible(true);
+          }}
+          onShowQrCode={(item) => {
+            setSelectedQrAppointment({
+              id: item.agendamentoId ?? item.id,
+              name: item.name,
+              type: item.type,
+              start: item.start,
+              end: item.end,
+              address: item.address,
+            });
+            setPopupModalVisible(false);
+            setQrModalVisible(true);
+          }}
+        />
+      )}
 
       {/* Modal da Central de Notificações */}
-      <NotificationCenterModal
-        visible={notificationModalVisible}
-        onClose={() => setNotificationModalVisible(false)}
-      />
+      {notificationModalVisible && (
+        <NotificationCenterModal
+          visible={notificationModalVisible}
+          onClose={() => setNotificationModalVisible(false)}
+        />
+      )}
 
       {/* Modal de Dica do Treinador IA */}
-      <AiPanelModal
-        visible={aiModalVisible}
-        onClose={() => {
-          setAiModalVisible(false);
-          setSelectedAiAppointment(null);
-        }}
-        analiseIa={selectedAiAppointment?.analiseIa}
-        note={selectedAiAppointment?.descricao}
-        studentName={selectedAiAppointment?.alunoNome}
-      />
+      {aiModalVisible && (
+        <AiPanelModal
+          visible={aiModalVisible}
+          onClose={() => {
+            setAiModalVisible(false);
+            setSelectedAiAppointment(null);
+          }}
+          analiseIa={selectedAiAppointment?.analiseIa}
+          note={selectedAiAppointment?.descricao}
+          studentName={selectedAiAppointment?.alunoNome}
+        />
+      )}
 
       {/* Modal de QR Code para validação do treino pelo personal */}
-      <QRCodeDisplayModal
-        visible={qrModalVisible}
-        appointment={selectedQrAppointment}
-        onClose={() => {
-          setQrModalVisible(false);
-          setSelectedQrAppointment(null);
-        }}
-      />
+      {qrModalVisible && (
+        <QRCodeDisplayModal
+          visible={qrModalVisible}
+          appointment={selectedQrAppointment}
+          onClose={() => {
+            setQrModalVisible(false);
+            setSelectedQrAppointment(null);
+          }}
+        />
+      )}
 
       {/* Botão de gravação de áudio para agendamento com IA */}
       <VoiceRecorderButton />
@@ -1039,7 +1090,28 @@ const styles = StyleSheet.create({
     paddingTop: 14,
     paddingHorizontal: 16,
     paddingBottom: 120,
+  },
+  headerContent: {
     gap: 14,
+    marginBottom: 10,
+  },
+  sectionCardHeader: {
+    backgroundColor: "#ffffff",
+    borderRadius: 14,
+    padding: 14,
+    shadowColor: "#001f33",
+    shadowOpacity: 0.09,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  appointmentItemWrapper: {
+    width: "100%",
+  },
+  emptyCardBody: {
+    backgroundColor: "#ffffff",
+    borderRadius: 14,
+    padding: 14,
   },
   headerStatsRow: {
     flexDirection: "row",

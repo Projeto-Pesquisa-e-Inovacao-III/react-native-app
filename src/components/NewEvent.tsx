@@ -211,7 +211,12 @@ function hasAddressDetails(address?: SavedAddress) {
   ].some((value) => value?.trim().length);
 }
 
-export default function NewEvent({
+export default function NewEvent(props: NewEventProps) {
+  if (!props.visible) return null;
+  return <NewEventContent {...props} />;
+}
+
+function NewEventContent({
   visible,
   initialDate = "",
   initialStartHour = "",
@@ -543,6 +548,7 @@ export default function NewEvent({
 
   // 2. Carregar endereços salvos da API
   useEffect(() => {
+    if (!visible) return;
     let isMounted = true;
     async function fetchAddresses() {
       setLoadingAddresses(true);
@@ -604,10 +610,20 @@ export default function NewEvent({
     return () => {
       isMounted = false;
     };
-  }, [initialAddress]);
+  }, [visible, initialAddress]);
+
+  // Limpa timer de CEP ao desmontar
+  useEffect(() => {
+    return () => {
+      if (cepDebounceTimer.current) {
+        clearTimeout(cepDebounceTimer.current);
+      }
+    };
+  }, []);
 
   // 3. Carregar horários disponíveis do personal selecionado para a data e tipo
   useEffect(() => {
+    if (!visible) return;
     let isMounted = true;
     async function fetchHours() {
       if (!selectedPersonalId || !date) return;
@@ -688,7 +704,7 @@ export default function NewEvent({
     return () => {
       isMounted = false;
     };
-  }, [selectedPersonalId, date, type, propSchedules, initialStartHour, voiceAssisted]);
+  }, [visible, selectedPersonalId, date, type, propSchedules, initialStartHour, voiceAssisted]);
 
   const selectedPersonal = useMemo(() => {
     return (

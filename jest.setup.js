@@ -57,6 +57,18 @@ jest.mock('expo-notifications', () => ({
   },
 }));
 
+// Mock expo-image
+jest.mock('expo-image', () => {
+  const React = require('react');
+  const { Image } = require('react-native');
+  const MockExpoImage = React.forwardRef((props, ref) =>
+    React.createElement(Image, { ...props, ref })
+  );
+  MockExpoImage.clearMemoryCache = jest.fn(async () => true);
+  MockExpoImage.clearDiskCache = jest.fn(async () => true);
+  return { Image: MockExpoImage };
+});
+
 // Mock lucide-react-native
 jest.mock('lucide-react-native', () => {
   const React = require('react');

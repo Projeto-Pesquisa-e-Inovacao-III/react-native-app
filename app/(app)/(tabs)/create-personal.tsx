@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -11,6 +11,7 @@ import {
   Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   User,
@@ -31,19 +32,32 @@ import { StatusBar } from 'expo-status-bar';
 import { cellphoneMask, crefMask, dateMask } from '../../../src/utils/mascara';
 import { validateEmail } from '../../../src/utils/validacao';
 import { createPersonal } from '../../../src/constants/admin';
+import { queryKeys } from '../../../src/constants/queryKeys';
 import type { ReqCreateUserDTO } from '../../../src/models/admin';
+
+const SEX_OPTIONS = [
+  { label: 'Masculino', value: 'Masculino' },
+  { label: 'Feminino', value: 'Feminino' },
+  { label: 'Outro', value: 'Outro' },
+];
 
 export default function CreatePersonalScreen() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const isDoubleRow = width >= 768;
 
-  const sexOptions = [
-    { label: 'Masculino', value: 'Masculino' },
-    { label: 'Feminino', value: 'Feminino' },
-    { label: 'Outro', value: 'Outro' },
-  ];
+  const sexOptions = SEX_OPTIONS;
+  const nomeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const emailTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (nomeTimerRef.current) clearTimeout(nomeTimerRef.current);
+      if (emailTimerRef.current) clearTimeout(emailTimerRef.current);
+    };
+  }, []);
 
   const [form, setForm] = useState({
     nome: '',
@@ -75,16 +89,26 @@ export default function CreatePersonalScreen() {
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  function scheduleNomeError() {
+    if (nomeTimerRef.current) clearTimeout(nomeTimerRef.current);
+    nomeTimerRef.current = setTimeout(() => setShowNomeError(true), 200);
+  }
+
+  function scheduleEmailError() {
+    if (emailTimerRef.current) clearTimeout(emailTimerRef.current);
+    emailTimerRef.current = setTimeout(() => setShowEmailError(true), 200);
+  }
+
   function handleChange(field: string, value: string) {
     setForm((prev) => ({ ...prev, [field]: value }));
     setTouched((prev) => ({ ...prev, [field]: true }));
     if (field === 'nome') {
       setShowNomeError(false);
-      setTimeout(() => setShowNomeError(true), 200);
+      scheduleNomeError();
     }
     if (field === 'email') {
       setShowEmailError(false);
-      setTimeout(() => setShowEmailError(true), 200);
+      scheduleEmailError();
     }
   }
 
@@ -166,6 +190,7 @@ export default function CreatePersonalScreen() {
       };
 
       await createPersonal(data);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.usersPrefix });
 
       setModalState({
         type: 'success',
@@ -309,7 +334,7 @@ export default function CreatePersonalScreen() {
                   errorMessage={nomeHasError ? 'O nome é obrigatório.' : undefined}
                   onBlur={() => {
                     setTouched((prev) => ({ ...prev, nome: true }));
-                    setTimeout(() => setShowNomeError(true), 200);
+                    scheduleNomeError();
                   }}
                 />
               </View>
@@ -331,7 +356,7 @@ export default function CreatePersonalScreen() {
                     errorMessage={emailErrorMessage}
                     onBlur={() => {
                       setTouched((prev) => ({ ...prev, email: true }));
-                      setTimeout(() => setShowEmailError(true), 200);
+                      scheduleEmailError();
                     }}
                   />
                 </View>

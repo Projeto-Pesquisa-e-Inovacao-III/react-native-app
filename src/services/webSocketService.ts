@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import { Client, IFrame, IMessage } from '@stomp/stompjs';
 import { BASE_URL, getAuthToken, triggerUnauthorized } from './api';
+import { devError, devLog } from '../utils/logger';
 
 interface UseWebSocketOptions {
   url: string;
@@ -19,7 +20,7 @@ function joinPath(base: string, suffix: string) {
 
 const notificationDestination = '/user/queue/notifications';
 const reconnectDelay = 5000;
-const heartbeatInterval = 10000;
+const heartbeatInterval = 20000;
 
 function isAuthenticationError(frame: IFrame) {
   const errorText = `${frame.headers.message ?? ''} ${frame.body}`.toLowerCase();
@@ -28,17 +29,17 @@ function isAuthenticationError(frame: IFrame) {
 
 function deliverMessage(message: IMessage, onMessage: ((data: unknown) => void) | undefined) {
   if (!onMessage) {
-    console.log('[WebSocket] Notification received, but no message handler is registered');
+    devLog('[WebSocket] Notification received, but no message handler is registered');
     return;
   }
 
   try {
     const parsed = JSON.parse(message.body);
     onMessage(parsed);
-    console.log('[WebSocket] Notification received:', parsed);
+    devLog('[WebSocket] Notification received:', parsed);
   } catch {
     onMessage(message.body);
-    console.log('[WebSocket] Notification received as text:', message.body);
+    devLog('[WebSocket] Notification received as text:', message.body);
   }
 }
 
@@ -60,7 +61,7 @@ export const useWebSocket = ({ url, isAuthenticated, onMessage }: UseWebSocketOp
     }
 
     clientRef.current = null;
-    console.log('[WebSocket] Deactivating STOMP client');
+    devLog('[WebSocket] Deactivating STOMP client');
     const deactivation = client.deactivate({ force: true });
     deactivationRef.current = deactivation;
     await deactivation;
@@ -85,8 +86,11 @@ export const useWebSocket = ({ url, isAuthenticated, onMessage }: UseWebSocketOp
     client.beforeConnect = async () => {
       const token = await getAuthToken();
       if (!token) {
-        console.log('[WebSocket] Connection skipped: no auth token found');
+        devLog('[WebSocket] Connection skipped: no auth token found');
         client.reconnectDelay = 0;
+        if (clientRef.current === client) {
+          clientRef.current = null;
+        }
         await client.deactivate({ force: true });
         return;
       }
@@ -94,37 +98,40 @@ export const useWebSocket = ({ url, isAuthenticated, onMessage }: UseWebSocketOp
       client.connectHeaders = {
         Authorization: `Bearer ${token}`,
       };
-      console.log('[WebSocket] Connecting to STOMP endpoint');
+      devLog('[WebSocket] Connecting to STOMP endpoint');
     };
 
     client.onConnect = (frame) => {
-      console.log('[WebSocket] STOMP CONNECTED:', frame.headers.session ?? '(no session id)');
+      devLog('[WebSocket] STOMP CONNECTED:', frame.headers.session ?? '(no session id)');
       client.subscribe(
         notificationDestination,
         (message) => deliverMessage(message, onMessageRef.current),
         { ack: 'auto' },
       );
-      console.log('[WebSocket] Subscribed to:', notificationDestination);
+      devLog('[WebSocket] Subscribed to:', notificationDestination);
     };
 
     client.onStompError = (frame) => {
-      console.error('[WebSocket] STOMP ERROR:', {
+      devError('[WebSocket] STOMP ERROR:', {
         message: frame.headers.message,
         body: frame.body,
       });
       if (isAuthenticationError(frame)) {
         client.reconnectDelay = 0;
+        if (clientRef.current === client) {
+          clientRef.current = null;
+        }
         triggerUnauthorized();
         void client.deactivate({ force: true });
       }
     };
 
     client.onWebSocketError = (event) => {
-      console.error('[WebSocket] WebSocket error:', event);
+      devError('[WebSocket] WebSocket error:', event);
     };
 
     client.onWebSocketClose = (event) => {
-      console.log('[WebSocket] WebSocket close:', {
+      devLog('[WebSocket] WebSocket close:', {
         code: event.code,
         reason: event.reason,
         wasClean: event.wasClean,
@@ -150,7 +157,7 @@ export const useWebSocket = ({ url, isAuthenticated, onMessage }: UseWebSocketOp
 
     const client = clientRef.current ?? createClient();
     if (!client.active) {
-      console.log('[WebSocket] Activating STOMP client');
+      devLog('[WebSocket] Activating STOMP client');
       client.activate();
     }
   }, [createClient, isAuthenticated]);
@@ -163,11 +170,10 @@ export const useWebSocket = ({ url, isAuthenticated, onMessage }: UseWebSocketOp
     }
 
     const subscription = AppState.addEventListener('change', (nextAppState: AppStateStatus) => {
-      const isComingFromBackground =
-        appState.current.match(/inactive|background/) && nextAppState === 'active';
-      const isGoingToBackground = nextAppState.match(/inactive|background/);
+      const wasBackground = appState.current === 'background';
+      const isGoingToBackground = nextAppState === 'background';
 
-      if (isComingFromBackground) {
+      if (wasBackground && nextAppState === 'active') {
         void connect();
       } else if (isGoingToBackground) {
         void disconnect();

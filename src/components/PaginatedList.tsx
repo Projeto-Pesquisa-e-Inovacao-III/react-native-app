@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { memo, useMemo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 
@@ -17,19 +17,19 @@ type PaginatedListProps = {
   children: React.ReactNode;
 };
 
-export default function PaginatedList({
+export default memo(function PaginatedList({
   page,
   pagination,
   onPageChange,
   alwaysShowPagination = false,
   children,
 }: PaginatedListProps) {
+  const totalPages = pagination?.totalPages ?? 0;
   const isFirst = page === 0;
-  const isLast = pagination ? page >= pagination.totalPages - 1 : true;
+  const isLast = pagination ? page >= totalPages - 1 : true;
 
   const visiblePages = useMemo(() => {
-    if (!pagination) return [];
-    const totalPages = pagination.totalPages;
+    if (!totalPages) return [];
     let start = Math.max(0, page - 1);
     let end = Math.min(totalPages - 1, page + 1);
 
@@ -47,7 +47,7 @@ export default function PaginatedList({
       pages.push(i);
     }
     return pages;
-  }, [page, pagination]);
+  }, [page, totalPages]);
 
   const shouldShowPagination = pagination && (alwaysShowPagination || pagination.totalPages > 1);
 
@@ -141,7 +141,7 @@ export default function PaginatedList({
       )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { memo } from "react";
 import {
   View,
   Text,
@@ -23,6 +23,7 @@ import {
 import { useAuth } from "../../../src/contexts/AuthContext";
 import { useQuery } from "@tanstack/react-query";
 import { findUserData } from "../../../src/constants/user";
+import { queryKeys } from "../../../src/constants/queryKeys";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import NotificationCenterModal from "../../../src/components/modals/NotificationCenterModal";
@@ -30,35 +31,20 @@ import UserAvatar from "../../../src/components/UserAvatar";
 import FocusAwareStatusBar from "../../../src/components/FocusAwareStatusBar";
 import VoiceRecorderButton from "../../../src/components/VoiceRecorderButton";
 
-export default function MoreRoute() {
-  const router = useRouter();
-  const { roles, logout } = useAuth();
-  const insets = useSafeAreaInsets();
-  const [isNotificationModalOpen, setIsNotificationModalOpen] =
-    React.useState(false);
-
-  const { data: userData } = useQuery({
-    queryKey: ["user"],
-    queryFn: async () => {
-      const response = await findUserData();
-      return response.data;
-    },
-    retry: false,
-  });
-
-  const OptionItem = ({
-    icon,
-    title,
-    onClick,
-    danger,
-    isLast,
-  }: {
-    icon: React.ReactNode;
-    title: string;
-    onClick: () => void;
-    danger?: boolean;
-    isLast?: boolean;
-  }) => (
+const OptionItem = memo(function OptionItem({
+  icon,
+  title,
+  onClick,
+  danger,
+  isLast,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  onClick: () => void;
+  danger?: boolean;
+  isLast?: boolean;
+}) {
+  return (
     <TouchableOpacity
       style={[styles.optionItem, isLast && styles.optionItemLast]}
       onPress={onClick}
@@ -73,6 +59,24 @@ export default function MoreRoute() {
       {!danger && <ChevronRight color="#9CA3AF" size={20} />}
     </TouchableOpacity>
   );
+});
+
+export default function MoreRoute() {
+  const router = useRouter();
+  const { roles, logout } = useAuth();
+  const insets = useSafeAreaInsets();
+  const [isNotificationModalOpen, setIsNotificationModalOpen] =
+    React.useState(false);
+
+  const { data: userData } = useQuery({
+    queryKey: queryKeys.currentUser,
+    queryFn: async () => {
+      const response = await findUserData();
+      return response.data;
+    },
+    staleTime: 2 * 60_000,
+    retry: false,
+  });
 
   return (
     <View style={styles.screen}>
@@ -233,10 +237,12 @@ export default function MoreRoute() {
           </View>
         </View>
 
-        <NotificationCenterModal
-          visible={isNotificationModalOpen}
-          onClose={() => setIsNotificationModalOpen(false)}
-        />
+        {isNotificationModalOpen && (
+          <NotificationCenterModal
+            visible={isNotificationModalOpen}
+            onClose={() => setIsNotificationModalOpen(false)}
+          />
+        )}
       </ScrollView>
 
       {/* Botão de gravação de áudio para agendamento com IA */}

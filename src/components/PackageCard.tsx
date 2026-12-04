@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { memo } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
 import SmallerButton from "./SmallerButton";
 import { Calendar, Dumbbell, Home, HeartPulse, Pencil, Trash2 } from "lucide-react-native";
@@ -24,9 +24,8 @@ type PackageCardProps = {
   onDisabledClick?: () => void;
 };
 
-export function PackageCard(props: PackageCardProps) {
-  const { variant = "consultoria", isDisabled = false, isAdmin = false, isPersonal = false } = props;
-  const [isExpanded, setIsExpanded] = useState(false);
+export const PackageCard = memo(function PackageCard(props: PackageCardProps) {
+  const { isDisabled = false, isAdmin = false, isPersonal = false } = props;
 
   const tipoAulaStr = props.tipoAula?.toString().toUpperCase() || "";
   const tipoAulaFormatted = tipoAulaStr
@@ -103,7 +102,7 @@ export function PackageCard(props: PackageCardProps) {
         {props.descricao && props.descricao.length > 0 && (
           <View style={styles.benefitsList}>
             {props.descricao.map((beneficio, index) => (
-              <View key={index} style={styles.benefitItem}>
+              <View key={`${beneficio}-${index}`} style={styles.benefitItem}>
                 <View style={styles.checkIcon}>
                   <Text style={styles.checkText}>✓</Text>
                 </View>
@@ -147,7 +146,7 @@ export function PackageCard(props: PackageCardProps) {
       )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   packageCardContainer: {

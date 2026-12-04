@@ -13,6 +13,7 @@ import {
   normalizeNotificationType,
   mapBackendToAppNotificationItem,
   registerNotificationHandler,
+  MAX_SAVED_NOTIFICATIONS,
   type AppNotificationItem,
   type BackendNotificacaoDTO,
 } from '../notificationService';
@@ -301,6 +302,24 @@ describe('Notification Persistence Service', () => {
         shouldShowBanner: true,
         shouldShowList: true,
       });
+    });
+
+    test('caps saved notifications to MAX_SAVED_NOTIFICATIONS keeping the newest entries', async () => {
+      const items: AppNotificationItem[] = Array.from({ length: MAX_SAVED_NOTIFICATIONS + 25 }, (_, i) => ({
+        id: String(i + 1),
+        title: `Notif ${i + 1}`,
+        body: `Body ${i + 1}`,
+        recipient: 'aluno',
+        recipientCategory: 'aluno',
+        timestamp: '10:00',
+        createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
+        read: false,
+      }));
+
+      await saveNotificationsLocally(items, userId);
+      const saved = await getSavedNotifications(userId);
+      expect(saved).toHaveLength(MAX_SAVED_NOTIFICATIONS);
+      expect(saved[0].id).toBe(String(MAX_SAVED_NOTIFICATIONS + 25));
     });
   });
 });

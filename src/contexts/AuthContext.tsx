@@ -1,10 +1,12 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import * as userService from '../constants/user';
 import { clearAuthToken, setAuthToken, setOnUnauthorized } from '../services/api';
-import type { AuthUserData, AuthResponseDTO } from '../models/user';
+import type { AuthUserData } from '../models/user';
 import { clearStoredPushToken, getStoredPushToken, dismissAllNotificationsAsync } from '../services/notificationService';
 import * as biometricsService from '../services/biometricsService';
 import type { BiometricType } from '../services/biometricsService';
+import { devError, devWarn } from '../utils/logger';
 
 type AuthContextType = {
   user: AuthUserData | null;
@@ -31,6 +33,7 @@ type AuthContextType = {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const queryClient = useContext(QueryClientContext);
   const [user, setUser] = useState<AuthUserData | null>(null);
   const [roles, setRoles] = useState<string[] | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
@@ -47,19 +50,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshBiometricsStatus = useCallback(async () => {
     try {
-      const supported = await biometricsService.isBiometricsSupported();
-      const enrolled = supported ? await biometricsService.isBiometricsEnrolled() : false;
-      const type = enrolled ? await biometricsService.getBiometricType() : null;
-      const hasSaved = enrolled ? await biometricsService.hasSavedBiometrics() : false;
-      const savedEmail = hasSaved ? await biometricsService.getSavedBiometricEmail() : null;
-      const savedName = hasSaved ? await biometricsService.getSavedBiometricName() : null;
-
-      setIsBiometricsSupported(supported);
-      setIsBiometricsEnrolled(enrolled);
-      setBiometricType(type);
-      setIsBiometricsEnabled(hasSaved);
-      setSavedBiometricEmail(savedEmail);
-      setSavedBiometricName(savedName);
+      const snapshot = await biometricsService.getBiometricsStatusSnapshot();
+      setIsBiometricsSupported(snapshot.isSupported);
+      setIsBiometricsEnrolled(snapshot.isEnrolled);
+      setBiometricType(snapshot.biometricType);
+      setIsBiometricsEnabled(snapshot.isEnabled);
+      setSavedBiometricEmail(snapshot.savedEmail);
+      setSavedBiometricName(snapshot.savedName);
     } catch {
       setIsBiometricsSupported(false);
       setIsBiometricsEnrolled(false);
@@ -77,8 +74,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setIsAuthenticated(true);
         setUser(res.data.user || null);
         setAtivoAnamnese(res.data.ativoAnamnese);
-        const userRoles = res.data.user?.roles || [];
-        setRoles(userRoles.map((r) => r.toLowerCase()));
+        const normalizedRoles = (res.data.user?.roles || []).map((r) => r.toLowerCase());
+        setRoles((prev) =>
+          prev &&
+          prev.length === normalizedRoles.length &&
+          prev.every((r, idx) => r === normalizedRoles[idx])
+            ? prev
+            : normalizedRoles
+        );
       } else {
         setIsAuthenticated(false);
         setUser(null);
@@ -96,24 +99,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    checkAuth();
-    refreshBiometricsStatus();
+    void checkAuth();
+    void refreshBiometricsStatus();
 
     // 401 Interceptor: Desloga automaticamente se token/cookie expirar
     setOnUnauthorized(async () => {
-      await clearStoredPushToken();
-      await clearAuthToken();
+      await Promise.all([clearStoredPushToken(), clearAuthToken()]);
+      queryClient?.clear();
       setIsAuthenticated(false);
       setUser(null);
       setRoles(null);
+      setAtivoAnamnese(undefined);
     });
 
     return () => {
       setOnUnauthorized(null);
     };
-  }, [checkAuth, refreshBiometricsStatus]);
+  }, [checkAuth, refreshBiometricsStatus, queryClient]);
 
-  const login = async (email: string, pass: string): Promise<boolean> => {
+  const login = useCallback(async (email: string, pass: string): Promise<boolean> => {
     const res = await userService.login(email, pass);
     if (res.status === 200) {
       const token = typeof res.data?.token === 'string' ? res.data.token : null;
@@ -132,9 +136,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return true;
     }
     return false;
-  };
+  }, [checkAuth, isBiometricsEnabled]);
 
-  const logout = async (): Promise<void> => {
+  const logout = useCallback(async (): Promise<void> => {
     try {
       const storedPushToken = await getStoredPushToken();
       if (storedPushToken) {
@@ -142,24 +146,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       await userService.logout();
     } catch (err) {
-      console.warn('Erro ao efetuar logout na API:', err);
+      devWarn('Erro ao efetuar logout na API:', err);
     } finally {
-      await dismissAllNotificationsAsync();
-      await clearStoredPushToken();
-      await clearAuthToken();
+      await Promise.all([
+        dismissAllNotificationsAsync(),
+        clearStoredPushToken(),
+        clearAuthToken(),
+      ]);
+      queryClient?.clear();
       setIsAuthenticated(false);
       setUser(null);
       setRoles(null);
       setAtivoAnamnese(undefined);
       await refreshBiometricsStatus();
     }
-  };
+  }, [queryClient, refreshBiometricsStatus]);
 
-  const refreshAuth = async (): Promise<void> => {
+  const refreshAuth = useCallback(async (): Promise<void> => {
     await checkAuth();
-  };
+  }, [checkAuth]);
 
-  const enableBiometrics = async (email: string, pass: string, name?: string): Promise<boolean> => {
+  const enableBiometrics = useCallback(async (email: string, pass: string, name?: string): Promise<boolean> => {
     try {
       const authOk = await biometricsService.authenticateWithBiometrics(
         'Confirme sua biometria para ativar o acesso rápido'
@@ -174,17 +181,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await refreshBiometricsStatus();
       return true;
     } catch (err) {
-      console.error('[AuthContext] Erro ao ativar biometria:', err);
+      devError('[AuthContext] Erro ao ativar biometria:', err);
       return false;
     }
-  };
+  }, [refreshBiometricsStatus]);
 
-  const disableBiometrics = async (): Promise<void> => {
+  const disableBiometrics = useCallback(async (): Promise<void> => {
     await biometricsService.clearBiometricCredentials();
     await refreshBiometricsStatus();
-  };
+  }, [refreshBiometricsStatus]);
 
-  const loginWithBiometrics = async (): Promise<{ success: boolean; error?: string }> => {
+  const loginWithBiometrics = useCallback(async (): Promise<{ success: boolean; error?: string }> => {
     try {
       const credentials = await biometricsService.getBiometricCredentials();
       if (!credentials?.email || !credentials?.password) {
@@ -211,7 +218,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       return { success: false, error: 'Falha ao autenticar com o servidor.' };
     } catch (err: any) {
-      console.error('[AuthContext] Erro no login biométrico:', err);
+      devError('[AuthContext] Erro no login biométrico:', err);
       const isAuthError = err?.response?.status === 401 || err?.response?.status === 403;
       if (isAuthError) {
         await biometricsService.clearBiometricCredentials();
@@ -227,31 +234,53 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         'Não foi possível realizar o login biométrico.';
       return { success: false, error: message };
     }
-  };
+  }, [checkAuth, refreshBiometricsStatus]);
+
+  const contextValue = useMemo<AuthContextType>(
+    () => ({
+      user,
+      roles,
+      isAuthenticated,
+      ativoAnamnese,
+      isLoading,
+      login,
+      logout,
+      refreshAuth,
+      isBiometricsSupported,
+      isBiometricsEnrolled,
+      isBiometricsEnabled,
+      biometricType,
+      savedBiometricEmail,
+      savedBiometricName,
+      refreshBiometricsStatus,
+      enableBiometrics,
+      disableBiometrics,
+      loginWithBiometrics,
+    }),
+    [
+      user,
+      roles,
+      isAuthenticated,
+      ativoAnamnese,
+      isLoading,
+      login,
+      logout,
+      refreshAuth,
+      isBiometricsSupported,
+      isBiometricsEnrolled,
+      isBiometricsEnabled,
+      biometricType,
+      savedBiometricEmail,
+      savedBiometricName,
+      refreshBiometricsStatus,
+      enableBiometrics,
+      disableBiometrics,
+      loginWithBiometrics,
+    ]
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        roles,
-        isAuthenticated,
-        ativoAnamnese,
-        isLoading,
-        login,
-        logout,
-        refreshAuth,
-        isBiometricsSupported,
-        isBiometricsEnrolled,
-        isBiometricsEnabled,
-        biometricType,
-        savedBiometricEmail,
-        savedBiometricName,
-        refreshBiometricsStatus,
-        enableBiometrics,
-        disableBiometrics,
-        loginWithBiometrics,
-      }}
-    >
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

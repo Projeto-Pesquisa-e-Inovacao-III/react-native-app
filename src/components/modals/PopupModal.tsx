@@ -43,6 +43,15 @@ type PopupModalProps = {
   onShowQrCode?: (item: PopupAppointment) => void;
 };
 
+const LONG_DATE_FORMATTER = new Intl.DateTimeFormat('pt-BR', {
+  weekday: 'long',
+  day: '2-digit',
+  month: 'long',
+  year: 'numeric',
+});
+
+const EMPTY_APPOINTMENTS: PopupAppointment[] = [];
+
 function formatDateLong(dateStr: string) {
   if (!dateStr) return '';
   const parts = dateStr.split('T')[0].split('-');
@@ -50,12 +59,7 @@ function formatDateLong(dateStr: string) {
   const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 12, 0, 0);
   if (Number.isNaN(d.getTime())) return dateStr;
 
-  const formatted = new Intl.DateTimeFormat('pt-BR', {
-    weekday: 'long',
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-  }).format(d);
+  const formatted = LONG_DATE_FORMATTER.format(d);
 
   return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
@@ -86,17 +90,20 @@ function getStatusStyle(status?: string) {
   return { label: status || 'Agendado', bg: '#F3F4F6', text: '#374151' };
 }
 
-export default function PopupModal({
-  visible,
+export default function PopupModal(props: PopupModalProps) {
+  if (!props.visible) return null;
+  return <PopupModalContent {...props} />;
+}
+
+function PopupModalContent({
   date,
-  appointments = [],
+  appointments = EMPTY_APPOINTMENTS,
   onClose,
   onNewEvent,
   canCreateNewEvent = true,
   onAccept,
   onRefuse,
   onViewDetails,
-  onShowQrCode,
 }: PopupModalProps) {
   const router = useRouter();
   const formattedTitleDate = useMemo(() => formatDateLong(date), [date]);
@@ -112,11 +119,9 @@ export default function PopupModal({
     return selDate.getTime() > todayStart.getTime();
   }, [canCreateNewEvent, date]);
 
-  if (!visible) return null;
-
   return (
     <Modal
-      visible={visible}
+      visible={true}
       transparent
       animationType="fade"
       onRequestClose={onClose}

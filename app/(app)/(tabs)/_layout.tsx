@@ -1,15 +1,20 @@
-import React from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { Tabs, useRouter, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import BottomTabBar, { TabName } from '../../../src/components/BottomTabBar';
 import { useAuth } from '../../../src/contexts/AuthContext';
+
+const TAB_SCREEN_OPTIONS = {
+  headerShown: false,
+  freezeOnBlur: true,
+} as const;
 
 export default function TabsLayout() {
   const router = useRouter();
   const pathname = usePathname();
   const { roles } = useAuth();
 
-  const isDarkHeader = (() => {
+  const isDarkHeader = useMemo(() => {
     if (pathname.includes('/personal-schedule')) return true;
     if (pathname.includes('/requests')) return true;
     if (pathname.endsWith('/more') || pathname.includes('/more/')) return true;
@@ -23,9 +28,9 @@ export default function TabsLayout() {
       return true;
     }
     return false;
-  })();
+  }, [pathname]);
 
-  const getActiveTab = (): TabName => {
+  const activeTab: TabName = useMemo(() => {
     if (
       pathname.includes('/schedule-history') ||
       pathname.includes('/plans-history') ||
@@ -40,45 +45,49 @@ export default function TabsLayout() {
     if (pathname.includes('/users')) return 'users';
     if (pathname.includes('/more')) return 'more';
     return 'home';
-  };
+  }, [pathname]);
 
-  const handleTabPress = (tab: TabName) => {
-    switch (tab) {
-      case 'home':
-        router.push('/(app)/(tabs)');
-        break;
-      case 'schedule':
-        const isPersonalOrAdmin = roles?.includes('personal') || roles?.includes('admin');
-        if (isPersonalOrAdmin) {
-          router.push('/(app)/(tabs)/personal-schedule');
-        } else {
-          router.push('/(app)/(tabs)/schedule');
+  const handleTabPress = useCallback(
+    (tab: TabName) => {
+      switch (tab) {
+        case 'home':
+          router.push('/(app)/(tabs)');
+          break;
+        case 'schedule': {
+          const isPersonalOrAdmin = roles?.includes('personal') || roles?.includes('admin');
+          if (isPersonalOrAdmin) {
+            router.push('/(app)/(tabs)/personal-schedule');
+          } else {
+            router.push('/(app)/(tabs)/schedule');
+          }
+          break;
         }
-        break;
-      case 'requests':
-        router.push('/(app)/(tabs)/requests');
-        break;
-      case 'plans':
-        router.push('/(app)/(tabs)/plans');
-        break;
-      case 'users':
-        router.push('/(app)/(tabs)/users');
-        break;
-      case 'more':
-        router.push('/(app)/(tabs)/more');
-        break;
-    }
-  };
+        case 'requests':
+          router.push('/(app)/(tabs)/requests');
+          break;
+        case 'plans':
+          router.push('/(app)/(tabs)/plans');
+          break;
+        case 'users':
+          router.push('/(app)/(tabs)/users');
+          break;
+        case 'more':
+          router.push('/(app)/(tabs)/more');
+          break;
+      }
+    },
+    [router, roles]
+  );
 
-  const renderTabBar = React.useCallback(
+  const renderTabBar = useCallback(
     () => (
       <BottomTabBar
-        activeTab={getActiveTab()}
+        activeTab={activeTab}
         onTabPress={handleTabPress}
         userRoles={roles}
       />
     ),
-    [pathname, roles]
+    [activeTab, handleTabPress, roles]
   );
 
   return (
@@ -86,7 +95,7 @@ export default function TabsLayout() {
       <StatusBar style={isDarkHeader ? 'light' : 'dark'} animated />
       <Tabs
         backBehavior="history"
-        screenOptions={{ headerShown: false }}
+        screenOptions={TAB_SCREEN_OPTIONS}
         tabBar={renderTabBar}
       >
         <Tabs.Screen name="index" options={{ title: 'Início' }} />
@@ -102,8 +111,6 @@ export default function TabsLayout() {
         <Tabs.Screen name="schedule-history" options={{ title: 'Histórico de Agendamentos' }} />
         <Tabs.Screen name="plans-history" options={{ title: 'Histórico de Planos' }} />
         <Tabs.Screen name="plans-history-details" options={{ title: 'Detalhes do Plano' }} />
-        <Tabs.Screen name="edit-user" options={{ title: 'Editar Usuário' }} />
-        <Tabs.Screen name="edit-anamnesis" options={{ title: 'Editar Anamnese' }} />
         <Tabs.Screen name="set-availability" options={{ title: 'Ajustar Disponibilidade' }} />
         <Tabs.Screen name="create-personal" options={{ title: 'Criar Personal' }} />
         <Tabs.Screen name="dashboard" options={{ title: 'Dashboard' }} />

@@ -98,7 +98,12 @@ const parseRecommendation = (text: string) => {
   return { sections, hasHeading };
 };
 
-export default function AiPanelModal({
+export default function AiPanelModal(props: AiPanelModalProps) {
+  if (!props.visible) return null;
+  return <AiPanelModalContent {...props} />;
+}
+
+function AiPanelModalContent({
   visible,
   onClose,
   analiseIa,
@@ -111,6 +116,11 @@ export default function AiPanelModal({
   studentName,
   studentId,
 }: AiPanelModalProps) {
+  const parsedRecommendation = React.useMemo(
+    () => (recommendationText ? parseRecommendation(recommendationText) : null),
+    [recommendationText]
+  );
+
   return (
     <Modal
       transparent
@@ -183,108 +193,100 @@ export default function AiPanelModal({
                 </Text>
                 <Text style={styles.placeholderText}>{notice}</Text>
               </View>
-            ) : recommendationText ? (
-              (() => {
-                const { sections, hasHeading } =
-                  parseRecommendation(recommendationText);
-                if (!hasHeading) {
-                  return (
-                    <Text style={styles.recommendationText}>
-                      {recommendationText}
-                    </Text>
-                  );
-                }
+            ) : recommendationText && parsedRecommendation ? (
+              !parsedRecommendation.hasHeading ? (
+                <Text style={styles.recommendationText}>
+                  {recommendationText}
+                </Text>
+              ) : (
+                <View style={styles.recommendationSections}>
+                  {parsedRecommendation.sections.map((section, sectionIndex) => (
+                    <View
+                      key={`${section.title}-${sectionIndex}`}
+                      style={[
+                        styles.recommendationSection,
+                        section.type === 'summary' && styles.summarySection,
+                      ]}
+                    >
+                      {section.title ? (
+                        <Text style={styles.recommendationSectionTitle}>
+                          {section.title}
+                        </Text>
+                      ) : null}
+                      {section.type === 'exercises' ? (
+                        <View style={styles.exerciseList}>
+                          {section.lines.map((line, index) => {
+                            const exercise = line.replace(/^\d+[.)]\s*/, '');
+                            const [name, ...prescriptionParts] =
+                              exercise.split(/\s+[-–—]\s+/);
+                            const prescription = prescriptionParts.join(' - ');
 
-                return (
-                  <View style={styles.recommendationSections}>
-                    {sections.map((section, sectionIndex) => (
-                      <View
-                        key={`${section.title}-${sectionIndex}`}
-                        style={[
-                          styles.recommendationSection,
-                          section.type === 'summary' && styles.summarySection,
-                        ]}
-                      >
-                        {section.title ? (
-                          <Text style={styles.recommendationSectionTitle}>
-                            {section.title}
-                          </Text>
-                        ) : null}
-                        {section.type === 'exercises' ? (
-                          <View style={styles.exerciseList}>
-                            {section.lines.map((line, index) => {
-                              const exercise = line.replace(/^\d+[.)]\s*/, '');
-                              const [name, ...prescriptionParts] =
-                                exercise.split(/\s+[-–—]\s+/);
-                              const prescription = prescriptionParts.join(' - ');
-
-                              return (
-                                <View
-                                  key={`${line}-${index}`}
-                                  style={styles.exerciseItem}
-                                >
-                                  <View style={styles.exerciseNumber}>
-                                    <Text style={styles.exerciseNumberText}>
-                                      {index + 1}
-                                    </Text>
-                                  </View>
-                                  <View style={styles.exerciseTextWrapper}>
-                                    <Text style={styles.exerciseName}>
-                                      {name}
-                                    </Text>
-                                    {prescription ? (
-                                      <Text style={styles.exercisePrescription}>
-                                        {prescription}
-                                      </Text>
-                                    ) : null}
-                                  </View>
-                                </View>
-                              );
-                            })}
-                          </View>
-                        ) : section.type === 'care' ? (
-                          <View style={styles.careList}>
-                            {section.lines.map((line, index) => (
-                              <View key={`${line}-${index}`} style={styles.careItem}>
-                                <View style={styles.careBullet} />
-                                <Text style={styles.careText}>
-                                  {line.replace(/^[-*•]\s*/, '')}
-                                </Text>
-                              </View>
-                            ))}
-                          </View>
-                        ) : section.type === 'summary' &&
-                          normalizeHeading(section.title) ===
-                            'grupos musculares principais' ? (
-                          <View style={styles.muscleGroupList}>
-                            {section.lines
-                              .join(' ')
-                              .split(/[,;•]/)
-                              .map((group) => group.trim())
-                              .filter(Boolean)
-                              .map((group, index) => (
-                                <View key={`${group}-${index}`} style={styles.muscleGroupChip}>
-                                  <Text style={styles.muscleGroupText}>{group}</Text>
-                                </View>
-                              ))}
-                          </View>
-                        ) : (
-                          <View style={styles.detailList}>
-                            {section.lines.map((line, index) => (
-                              <Text
+                            return (
+                              <View
                                 key={`${line}-${index}`}
-                                style={styles.recommendationDetail}
+                                style={styles.exerciseItem}
                               >
+                                <View style={styles.exerciseNumber}>
+                                  <Text style={styles.exerciseNumberText}>
+                                    {index + 1}
+                                  </Text>
+                                </View>
+                                <View style={styles.exerciseTextWrapper}>
+                                  <Text style={styles.exerciseName}>
+                                    {name}
+                                  </Text>
+                                  {prescription ? (
+                                    <Text style={styles.exercisePrescription}>
+                                      {prescription}
+                                    </Text>
+                                  ) : null}
+                                </View>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      ) : section.type === 'care' ? (
+                        <View style={styles.careList}>
+                          {section.lines.map((line, index) => (
+                            <View key={`${line}-${index}`} style={styles.careItem}>
+                              <View style={styles.careBullet} />
+                              <Text style={styles.careText}>
                                 {line.replace(/^[-*•]\s*/, '')}
                               </Text>
+                            </View>
+                          ))}
+                        </View>
+                      ) : section.type === 'summary' &&
+                        normalizeHeading(section.title) ===
+                          'grupos musculares principais' ? (
+                        <View style={styles.muscleGroupList}>
+                          {section.lines
+                            .join(' ')
+                            .split(/[,;•]/)
+                            .map((group) => group.trim())
+                            .filter(Boolean)
+                            .map((group, index) => (
+                              <View key={`${group}-${index}`} style={styles.muscleGroupChip}>
+                                <Text style={styles.muscleGroupText}>{group}</Text>
+                              </View>
                             ))}
-                          </View>
-                        )}
-                      </View>
-                    ))}
-                  </View>
-                );
-              })()
+                        </View>
+                      ) : (
+                        <View style={styles.detailList}>
+                          {section.lines.map((line, index) => (
+                            <Text
+                              key={`${line}-${index}`}
+                              style={styles.recommendationDetail}
+                            >
+                              {line.replace(/^[-*•]\s*/, '')}
+                            </Text>
+                          ))}
+                        </View>
+                      )}
+                    </View>
+                  ))}
+                </View>
+              )
             ) : analiseIa ? (
               <>
                 {analiseIa.intro ? (

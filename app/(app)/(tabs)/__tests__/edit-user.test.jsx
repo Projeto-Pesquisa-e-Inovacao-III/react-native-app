@@ -2,7 +2,7 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { useRouter } from "expo-router";
-import EditUserScreen from "../edit-user";
+import EditUserScreen from "../../(edit-user)/edit-user";
 import { findUserData, update } from "../../../../src/constants/user";
 import { editPersonalProfile } from "../../../../src/constants/personal";
 

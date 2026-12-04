@@ -1,4 +1,5 @@
 import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { useRouter } from "expo-router";
 import CreatePersonalScreen from "../create-personal";
@@ -25,7 +26,12 @@ jest.mock("../../../../src/components/modals/ErrorModal", () => ({ visible, titl
 const router = { back: jest.fn(), canGoBack: jest.fn(() => true) };
 
 function renderScreen() {
-  return render(<CreatePersonalScreen />);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <CreatePersonalScreen />
+    </QueryClientProvider>
+  );
 }
 
 async function fillValidForm() {

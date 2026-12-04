@@ -4,6 +4,7 @@ import {
   isBiometricsSupported,
   isBiometricsEnrolled,
   getBiometricType,
+  getBiometricsStatusSnapshot,
   authenticateWithBiometrics,
   saveBiometricCredentials,
   getBiometricCredentials,
@@ -191,6 +192,31 @@ describe('biometricsService', () => {
 
       const creds = await getBiometricCredentials();
       expect(creds).toBeNull();
+    });
+
+    it('getBiometricsStatusSnapshot retorna status completo em paralelo com poucas chamadas nativas', async () => {
+      (LocalAuthentication.supportedAuthenticationTypesAsync as jest.Mock).mockResolvedValue([
+        LocalAuthentication.AuthenticationType.FINGERPRINT,
+      ]);
+      await saveBiometricCredentials({
+        email: 'fast@teste.com',
+        password: 'secret',
+        name: 'Fast User',
+      });
+      jest.clearAllMocks();
+
+      const snapshot = await getBiometricsStatusSnapshot();
+      expect(snapshot).toEqual({
+        isSupported: true,
+        isEnrolled: true,
+        biometricType: 'fingerprint',
+        isEnabled: true,
+        savedEmail: 'fast@teste.com',
+        savedName: 'Fast User',
+      });
+      // Previously 3x hasHardwareAsync + 3x isAvailableAsync; now exactly 1x each
+      expect(LocalAuthentication.hasHardwareAsync).toHaveBeenCalledTimes(1);
+      expect(SecureStore.isAvailableAsync).toHaveBeenCalledTimes(1);
     });
   });
 });

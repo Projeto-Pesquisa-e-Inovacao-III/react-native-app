@@ -8,7 +8,7 @@ import {
   RefreshControl,
 } from "react-native";
 import { useRouter } from "expo-router";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   Search,
@@ -89,6 +89,8 @@ export default function PlansHistoryScreen() {
       );
       return res.data;
     },
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
   });
 
   const onRefresh = useCallback(async () => {

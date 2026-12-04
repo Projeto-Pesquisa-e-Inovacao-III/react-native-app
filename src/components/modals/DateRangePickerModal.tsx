@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   Modal,
   View,
@@ -6,7 +6,6 @@ import {
   StyleSheet,
   TouchableOpacity,
   Pressable,
-  Platform,
 } from 'react-native';
 import { Calendar, LocaleConfig } from 'react-native-calendars';
 import { CalendarDays, X, Check, RotateCcw } from 'lucide-react-native';
@@ -25,6 +24,27 @@ type Props = {
   onApply: (range: DateRange) => void;
 };
 
+const CALENDAR_THEME = {
+  backgroundColor: '#FFFFFF',
+  calendarBackground: '#FFFFFF',
+  textSectionTitleColor: '#4B5563',
+  selectedDayBackgroundColor: '#093A5D',
+  selectedDayTextColor: '#FFFFFF',
+  todayTextColor: '#F26430',
+  dayTextColor: '#111827',
+  textDisabledColor: '#D1D5DB',
+  arrowColor: '#093A5D',
+  monthTextColor: '#111827',
+  textDayFontWeight: '500' as const,
+  textMonthFontWeight: '700' as const,
+  textDayHeaderFontWeight: '600' as const,
+  textDayFontSize: 14,
+  textMonthFontSize: 16,
+  textDayHeaderFontSize: 13,
+};
+
+const MAX_INLINE_MARKED_DAYS = 366;
+
 LocaleConfig.locales['pt-br'] = {
   monthNames: [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -37,8 +57,12 @@ LocaleConfig.locales['pt-br'] = {
 };
 LocaleConfig.defaultLocale = 'pt-br';
 
-export default function DateRangePickerModal({
-  visible,
+export default function DateRangePickerModal(props: Props) {
+  if (!props.visible) return null;
+  return <DateRangePickerModalContent {...props} />;
+}
+
+function DateRangePickerModalContent({
   initialRange,
   onClose,
   onApply,
@@ -48,32 +72,19 @@ export default function DateRangePickerModal({
     end: initialRange?.end || '',
   });
 
-  useEffect(() => {
-    if (visible) {
-      setRange({
-        start: initialRange?.start || '',
-        end: initialRange?.end || '',
-      });
-    }
-  }, [visible, initialRange]);
-
-  function handleDayPress(day: { dateString: string }) {
+  const handleDayPress = useCallback((day: { dateString: string }) => {
     const selected = day.dateString;
-    const { start, end } = range;
-
-    if (!start || (start && end)) {
-      setRange({ start: selected, end: '' });
-      return;
-    }
-
-    if (start && !end) {
-      if (selected < start) {
-        setRange({ start: selected, end: start });
-      } else {
-        setRange({ start, end: selected });
+    setRange((prev) => {
+      const { start, end } = prev;
+      if (!start || (start && end)) {
+        return { start: selected, end: '' };
       }
-    }
-  }
+      if (selected < start) {
+        return { start: selected, end: start };
+      }
+      return { start, end: selected };
+    });
+  }, []);
 
   const markedDates = useMemo(() => {
     const { start, end } = range;
@@ -104,20 +115,21 @@ export default function DateRangePickerModal({
     };
 
     try {
-      let curr = new Date(`${start}T00:00:00`);
+      const curr = new Date(`${start}T00:00:00`);
       const last = new Date(`${end}T00:00:00`);
       curr.setDate(curr.getDate() + 1);
 
-      while (curr < last) {
+      let count = 0;
+      while (curr < last && count < MAX_INLINE_MARKED_DAYS) {
         const y = curr.getFullYear();
         const m = String(curr.getMonth() + 1).padStart(2, '0');
         const d = String(curr.getDate()).padStart(2, '0');
-        const iso = `${y}-${m}-${d}`;
-        marks[iso] = {
+        marks[`${y}-${m}-${d}`] = {
           color: '#DCEBFA',
           textColor: '#093A5D',
         };
         curr.setDate(curr.getDate() + 1);
+        count++;
       }
     } catch {
       // fallback safe
@@ -126,18 +138,18 @@ export default function DateRangePickerModal({
     return marks;
   }, [range]);
 
-  function handleReset() {
+  const handleReset = useCallback(() => {
     setRange({ start: '', end: '' });
-  }
+  }, []);
 
-  function handleConfirm() {
+  const handleConfirm = useCallback(() => {
     if (range.start && !range.end) {
       onApply({ start: range.start, end: range.start });
     } else {
       onApply(range);
     }
     onClose();
-  }
+  }, [range, onApply, onClose]);
 
   const formattedLabel = useMemo(() => {
     if (!range.start) return 'Nenhum período selecionado';
@@ -151,7 +163,7 @@ export default function DateRangePickerModal({
 
   return (
     <Modal
-      visible={visible}
+      visible={true}
       transparent
       animationType="fade"
       onRequestClose={onClose}
@@ -163,7 +175,7 @@ export default function DateRangePickerModal({
               <CalendarDays size={20} color="#093A5D" />
               <Text style={styles.headerTitle}>Filtrar por Período</Text>
             </View>
-            <TouchableOpacity onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <TouchableOpacity onPress={onClose} hitSlop={10}>
               <X size={20} color="#6B7280" />
             </TouchableOpacity>
           </View>
@@ -178,24 +190,7 @@ export default function DateRangePickerModal({
               markingType="period"
               markedDates={markedDates}
               onDayPress={handleDayPress}
-              theme={{
-                backgroundColor: '#FFFFFF',
-                calendarBackground: '#FFFFFF',
-                textSectionTitleColor: '#4B5563',
-                selectedDayBackgroundColor: '#093A5D',
-                selectedDayTextColor: '#FFFFFF',
-                todayTextColor: '#F26430',
-                dayTextColor: '#111827',
-                textDisabledColor: '#D1D5DB',
-                arrowColor: '#093A5D',
-                monthTextColor: '#111827',
-                textDayFontWeight: '500',
-                textMonthFontWeight: '700',
-                textDayHeaderFontWeight: '600',
-                textDayFontSize: 14,
-                textMonthFontSize: 16,
-                textDayHeaderFontSize: 13,
-              }}
+              theme={CALENDAR_THEME}
             />
           </View>
 

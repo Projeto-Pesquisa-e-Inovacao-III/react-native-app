@@ -172,10 +172,30 @@ export default function ConfirmScheduleScreen() {
       return null;
     }
   }, [rawSchedule]);
-  const appointmentAddress = appointment ? getAddressLabel(appointment) : '';
-  const appointmentDateTime = appointment
-    ? getLocalDateTime(appointment.data)
-    : null;
+  const appointmentAddress = useMemo(
+    () => (appointment ? getAddressLabel(appointment) : ''),
+    [appointment]
+  );
+  const appointmentDateTime = useMemo(
+    () => (appointment ? getLocalDateTime(appointment.data) : null),
+    [appointment]
+  );
+  const trainerInitials = useMemo(
+    () =>
+      appointment
+        ? appointment.personalNome
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((part) => part[0] ?? '')
+            .join('')
+            .toUpperCase()
+        : '',
+    [appointment]
+  );
+  const initialDate = useMemo(
+    () => appointment?.data.split('T')[0],
+    [appointment]
+  );
   const initialAddress = useMemo<SavedAddress | undefined>(
     () =>
       appointment
@@ -237,7 +257,7 @@ export default function ConfirmScheduleScreen() {
   const headerOpacity = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    Animated.parallel([
+    const anim = Animated.parallel([
       Animated.timing(headerOpacity, {
         toValue: 1,
         duration: 380,
@@ -262,8 +282,10 @@ export default function ConfirmScheduleScreen() {
         delay: 120,
         useNativeDriver: true,
       }),
-    ]).start();
-  }, []);
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [headerOpacity, headerSlide, cardOpacity, cardSlide]);
 
   return (
     <View style={[styles.root, { paddingBottom: insets.bottom }]}>
@@ -279,7 +301,7 @@ export default function ConfirmScheduleScreen() {
       >
         <TouchableOpacity
           style={styles.backBtn}
-          onPress={() => safeDismiss()}
+          onPress={safeDismiss}
           activeOpacity={0.75}
           accessibilityLabel="Voltar"
           accessibilityRole="button"
@@ -334,14 +356,7 @@ export default function ConfirmScheduleScreen() {
             {/* Trainer */}
             <View style={styles.trainerRow}>
               <View style={styles.trainerAvatar}>
-                <Text style={styles.trainerInitials}>
-                  {appointment.personalNome
-                    .split(/\s+/)
-                    .slice(0, 2)
-                    .map((part) => part[0] ?? '')
-                    .join('')
-                    .toUpperCase()}
-                </Text>
+                <Text style={styles.trainerInitials}>{trainerInitials}</Text>
               </View>
 
               <View style={styles.trainerInfo}>
@@ -403,7 +418,7 @@ export default function ConfirmScheduleScreen() {
               activeOpacity={0.75}
               accessibilityLabel="Falar de novo"
               accessibilityRole="button"
-              onPress={() => safeDismiss()}
+              onPress={safeDismiss}
             >
               <Mic size={16} color={C.primary} strokeWidth={2} />
               <Text style={styles.speakAgainText}>Falar de novo</Text>
@@ -414,7 +429,7 @@ export default function ConfirmScheduleScreen() {
               activeOpacity={0.75}
               accessibilityLabel="Cancelar agendamento"
               accessibilityRole="button"
-              onPress={() => safeDismissAll()}
+              onPress={safeDismissAll}
             >
               <X size={16} color={C.redText} strokeWidth={2.5} />
               <Text style={styles.cancelBtnText}>Cancelar</Text>
@@ -430,32 +445,36 @@ export default function ConfirmScheduleScreen() {
         )}
       </ScrollView>
 
-      <NewEvent
-        visible={editModalVisible}
-        onClose={() => setEditModalVisible(false)}
-        initialDate={appointment?.data.split('T')[0]}
-        initialStartHour={appointmentDateTime?.time}
-        initialAddress={initialAddress}
-        title="Finalizar agendamento"
-        appoitmentData={appointmentSelection}
-        voiceAssisted
-        onSubmit={() => safeDismissAll()}
-        errorModal={showError}
-      />
+      {editModalVisible && (
+        <NewEvent
+          visible={editModalVisible}
+          onClose={() => setEditModalVisible(false)}
+          initialDate={initialDate}
+          initialStartHour={appointmentDateTime?.time}
+          initialAddress={initialAddress}
+          title="Finalizar agendamento"
+          appoitmentData={appointmentSelection}
+          voiceAssisted
+          onSubmit={safeDismissAll}
+          errorModal={showError}
+        />
+      )}
 
       {/* ── Modal de erro ───────────────────────────────────────────────────── */}
-      <ErrorModal
-        visible={errorModal.visible || !appointment}
-        title={errorModal.title || 'Dados da IA inválidos'}
-        content={
-          errorModal.content ||
-          'Volte à gravação e envie o pedido novamente para interpretar os dados.'
-        }
-        onClose={() => {
-          setErrorModal({ visible: false, title: '', content: '' });
-          if (!appointment) safeDismiss();
-        }}
-      />
+      {(errorModal.visible || !appointment) && (
+        <ErrorModal
+          visible={true}
+          title={errorModal.title || 'Dados da IA inválidos'}
+          content={
+            errorModal.content ||
+            'Volte à gravação e envie o pedido novamente para interpretar os dados.'
+          }
+          onClose={() => {
+            setErrorModal({ visible: false, title: '', content: '' });
+            if (!appointment) safeDismiss();
+          }}
+        />
+      )}
 
     </View>
   );

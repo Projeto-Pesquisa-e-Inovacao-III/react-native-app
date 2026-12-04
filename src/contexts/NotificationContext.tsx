@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
+import { QueryClientContext } from '@tanstack/react-query';
 import {
+  registerNotificationHandler,
   registerForPushNotificationsAsync,
   subscribeToNotifications,
   subscribeToNotificationResponses,
@@ -9,6 +11,7 @@ import {
   mapExpoNotificationToAppItem,
   deduplicateNotifications,
   storePushToken,
+  getStoredPushToken,
   getSavedNotifications,
   saveNotificationLocally,
   saveNotificationsLocally,
@@ -24,7 +27,6 @@ import {
   notifyAppointmentApproved,
   notifyAppointmentCancelled,
   notifyAppointmentRescheduled,
-  type AppNotificationData,
   type AppNotificationItem,
   type NotificationRecipient,
   type BackendNotificacaoDTO,
@@ -33,6 +35,8 @@ import { api, BASE_URL } from '../services/api';
 import { useWebSocket } from '../services/webSocketService';
 import { useAuth } from './AuthContext';
 import { savePushToken } from '../constants/user';
+import { queryKeys } from '../constants/queryKeys';
+import { devWarn } from '../utils/logger';
 
 export type NotifParams = {
   studentName?: string;
@@ -42,43 +46,75 @@ export type NotifParams = {
   time?: string;
 };
 
-export type NotificationContextType = {
-  notifications: AppNotificationItem[];
-  pushToken: string | null;
-  unreadCount: number;
-  isLoading: boolean;
+export type NotificationActionsType = {
   markAsRead: (id: string) => Promise<void>;
   markAllAsRead: () => Promise<void>;
   clearAll: () => Promise<void>;
   refreshNotifications: () => Promise<void>;
-  /** Aula agendada pelo aluno → notifica o Personal */
   scheduleAppointmentNotification: (params: NotifParams) => Promise<void>;
-  /** Personal aprovou → notifica o Aluno */
   scheduleApprovalNotification: (params: NotifParams) => Promise<void>;
-  /** Personal cancelou → notifica o Aluno */
   scheduleCancellationNotification: (params: NotifParams) => Promise<void>;
-  /** Personal reagendou → notifica o Aluno */
   scheduleRescheduleNotification: (params: NotifParams) => Promise<void>;
 };
 
+export type NotificationContextType = NotificationActionsType & {
+  notifications: AppNotificationItem[];
+  pushToken: string | null;
+  unreadCount: number;
+  isLoading: boolean;
+};
+
 const NotificationContext = createContext<NotificationContextType | undefined>(undefined);
+const UnreadNotificationCountContext = createContext<number>(0);
+const NotificationActionsContext = createContext<NotificationActionsType | undefined>(undefined);
+
+const APPOINTMENT_EVENT_PREFIXES = ['APPOINTMENT_', 'AGENDAMENTO_', 'AULA_'];
+
+function isAppointmentNotificationType(type: string | undefined): boolean {
+  if (!type) return false;
+  const upper = type.toUpperCase();
+  return APPOINTMENT_EVENT_PREFIXES.some((prefix) => upper.startsWith(prefix));
+}
 
 export function NotificationProvider({ children }: { children: React.ReactNode }) {
+  const queryClient = useContext(QueryClientContext);
   const [notifications, setNotifications] = useState<AppNotificationItem[]>([]);
   const [pushToken, setPushToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const { isAuthenticated, user, roles } = useAuth();
   const userId = user?.id ?? null;
+  const userEmail = user?.email ?? null;
+
+  const rolesRef = useRef(roles);
+  rolesRef.current = roles;
+  const notificationsRef = useRef(notifications);
+  notificationsRef.current = notifications;
+  const migratedUserIdRef = useRef<string | number | null>(null);
+  const migrationPromiseRef = useRef<Promise<void> | null>(null);
+  const hasSyncedForUserRef = useRef<string | number | null>(null);
+  const wsPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSyncTimeRef = useRef<number>(0);
+
+  // Register Expo foreground notification handler once after provider mounts
+  useEffect(() => {
+    registerNotificationHandler();
+    return () => {
+      if (wsPersistTimerRef.current) {
+        clearTimeout(wsPersistTimerRef.current);
+      }
+    };
+  }, []);
 
   const isNotificationForCurrentUser = useCallback(
     (item: AppNotificationItem): boolean => {
       if (!isAuthenticated) return false;
       const targetEmail = item.data?.targetEmail as string | undefined;
-      if (targetEmail && user?.email && targetEmail.toLowerCase() !== user.email.toLowerCase()) {
+      if (targetEmail && userEmail && targetEmail.toLowerCase() !== userEmail.toLowerCase()) {
         return false;
       }
-      if (!roles || roles.length === 0) return true;
-      const normalizedRoles = roles.map((r) => r.toLowerCase());
+      const currentRoles = rolesRef.current;
+      if (!currentRoles || currentRoles.length === 0) return true;
+      const normalizedRoles = currentRoles.map((r) => r.toLowerCase());
       const hasAluno = normalizedRoles.includes('aluno');
       const hasPersonal = normalizedRoles.includes('personal');
       const hasAdmin = normalizedRoles.includes('admin');
@@ -89,8 +125,25 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       if (cat === 'personal' && !hasPersonal) return false;
       return true;
     },
-    [isAuthenticated, roles, user?.email]
+    [isAuthenticated, userEmail]
   );
+
+  const ensureGuestMigrated = useCallback(async (uid: string | number) => {
+    if (migratedUserIdRef.current === uid) {
+      if (migrationPromiseRef.current) {
+        await migrationPromiseRef.current;
+      }
+      return;
+    }
+    migratedUserIdRef.current = uid;
+    const promise = migrateGuestNotifications(uid).finally(() => {
+      if (migrationPromiseRef.current === promise) {
+        migrationPromiseRef.current = null;
+      }
+    });
+    migrationPromiseRef.current = promise;
+    await promise;
+  }, []);
 
   // 1. Initial Load from AsyncStorage whenever user changes or on mount
   useEffect(() => {
@@ -98,6 +151,9 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     setIsLoading(true);
 
     if (!isAuthenticated || !userId) {
+      migratedUserIdRef.current = null;
+      migrationPromiseRef.current = null;
+      hasSyncedForUserRef.current = null;
       setNotifications([]);
       setIsLoading(false);
       return () => {
@@ -107,26 +163,28 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
     const loadInitial = async () => {
       try {
-        await migrateGuestNotifications(userId);
+        await ensureGuestMigrated(userId);
         const saved = (await getSavedNotifications(userId)).filter(isNotificationForCurrentUser);
         if (isMounted) {
-          setNotifications(saved);
+          if (hasSyncedForUserRef.current !== userId) {
+            setNotifications(saved);
+          }
           setIsLoading(false);
         }
       } catch (error) {
-        console.warn('[NotificationContext] Error loading initial notifications:', error);
+        devWarn('[NotificationContext] Error loading initial notifications:', error);
         if (isMounted) {
           setIsLoading(false);
         }
       }
     };
 
-    loadInitial();
+    void loadInitial();
 
     return () => {
       isMounted = false;
     };
-  }, [isAuthenticated, userId, isNotificationForCurrentUser]);
+  }, [isAuthenticated, userId, ensureGuestMigrated, isNotificationForCurrentUser]);
 
   // 2. Fetch historical notifications from Backend REST API & OS tray on authentication / foreground
   const syncWithBackend = useCallback(async () => {
@@ -136,15 +194,17 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     }
 
     try {
-      await migrateGuestNotifications(userId);
+      await ensureGuestMigrated(userId);
 
-      // Collect any notifications currently in the OS notification tray or tapped on cold start
-      const trayItems: AppNotificationItem[] = [];
-      const [presented, lastResponse] = await Promise.all([
+      // Run OS tray reads, backend fetch, and local storage read in parallel
+      const [presented, lastResponse, remoteRes, currentLocal] = await Promise.all([
         getPresentedNotificationsAsync(),
         getLastNotificationResponseAsync(),
+        api.get<BackendNotificacaoDTO[]>('/notificacoes'),
+        getSavedNotifications(userId),
       ]);
 
+      const trayItems: AppNotificationItem[] = [];
       if (Array.isArray(presented)) {
         for (const notif of presented) {
           if (notif?.request) {
@@ -157,40 +217,36 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         trayItems.push(mapExpoNotificationToAppItem(lastResponse.notification, false));
       }
 
-      let remoteItems: AppNotificationItem[] = [];
-      if (isAuthenticated) {
-        const response = await api.get<BackendNotificacaoDTO[]>('/notificacoes');
-        if (Array.isArray(response.data)) {
-          remoteItems = response.data.map(mapBackendToAppNotificationItem);
-        }
-      }
+      const remoteItems: AppNotificationItem[] = Array.isArray(remoteRes?.data)
+        ? remoteRes.data.map(mapBackendToAppNotificationItem)
+        : [];
 
-      const currentLocal = await getSavedNotifications(userId);
-
-      // Merge remote + OS tray + local (deduplicating by ID and content) and filter by user role
+      // Merge remote + OS tray + local (deduplicating once) and filter by user role
       const merged = deduplicateNotifications([...remoteItems, ...trayItems, ...currentLocal]).filter(
         isNotificationForCurrentUser
       );
 
+      lastSyncTimeRef.current = Date.now();
+      hasSyncedForUserRef.current = userId;
       setNotifications(merged);
-      await saveNotificationsLocally(merged, userId);
+      await saveNotificationsLocally(merged, userId, { skipDedupe: true });
     } catch (error) {
-      console.warn('[NotificationContext] Failed to sync notifications with backend:', error);
+      devWarn('[NotificationContext] Failed to sync notifications with backend:', error);
     }
-  }, [isAuthenticated, userId, isNotificationForCurrentUser]);
+  }, [isAuthenticated, userId, ensureGuestMigrated, isNotificationForCurrentUser]);
 
   useEffect(() => {
-    syncWithBackend();
+    void syncWithBackend();
   }, [isAuthenticated, syncWithBackend]);
 
-  // 2b. Re-sync when app returns to active foreground
+  // 2b. Re-sync when app returns from true background (throttled to avoid redundant calls)
   const appStateRef = useRef<AppStateStatus>((AppState.currentState as AppStateStatus | null) ?? 'active');
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
-      const wasBackground = appStateRef.current.match(/inactive|background/);
+      const wasBackground = appStateRef.current === 'background';
       appStateRef.current = nextState;
-      if (wasBackground && nextState === 'active') {
-        syncWithBackend();
+      if (wasBackground && nextState === 'active' && Date.now() - lastSyncTimeRef.current > 15_000) {
+        void syncWithBackend();
       }
     });
     return () => {
@@ -198,7 +254,20 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     };
   }, [syncWithBackend]);
 
-  // 3. Live WebSocket STOMP listener
+  // 3. Live WebSocket STOMP listener (coalesced persistence + React Query cache invalidation)
+  const scheduleCoalescedPersist = useCallback(
+    (uid: string | number | null) => {
+      if (wsPersistTimerRef.current) {
+        clearTimeout(wsPersistTimerRef.current);
+      }
+      wsPersistTimerRef.current = setTimeout(() => {
+        wsPersistTimerRef.current = null;
+        void saveNotificationsLocally(notificationsRef.current, uid, { skipDedupe: true });
+      }, 200);
+    },
+    []
+  );
+
   const handleWebSocketMessage = useCallback(
     (data: unknown) => {
       if (!data || typeof data !== 'object') return;
@@ -223,14 +292,8 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       }
 
       const recipient = (rawData.recipient as NotificationRecipient) || 'geral';
-      let recipientCategory: 'aluno' | 'personal' | 'geral' = 'geral';
-      if (recipient === 'aluno') {
-        recipientCategory = 'aluno';
-      } else if (recipient === 'personal') {
-        recipientCategory = 'personal';
-      } else {
-        recipientCategory = 'geral';
-      }
+      const recipientCategory: 'aluno' | 'personal' | 'geral' =
+        recipient === 'aluno' ? 'aluno' : recipient === 'personal' ? 'personal' : 'geral';
 
       const normalizedType = normalizeNotificationType((payload.tipo || payload.type) as string);
 
@@ -251,10 +314,25 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       };
 
       if (!isNotificationForCurrentUser(newItem)) return;
-      setNotifications((prev) => [newItem, ...prev.filter((n) => n.id !== newItem.id)]);
-      saveNotificationLocally(newItem, userId);
+      setNotifications((prev) => {
+        const next = deduplicateNotifications([newItem, ...prev.filter((n) => n.id !== newItem.id)]);
+        notificationsRef.current = next;
+        return next;
+      });
+      scheduleCoalescedPersist(userId);
+
+      // Keep active appointment/schedule screens fresh in real time without polling/focus hammers
+      if (queryClient && isAppointmentNotificationType(normalizedType)) {
+        void Promise.all([
+          queryClient.invalidateQueries({ queryKey: queryKeys.overview }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.personalWeeklySchedulePrefix }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.personalRequestsPrefix }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.scheduleKpis }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.scheduleHistoryPrefix }),
+        ]);
+      }
     },
-    [userId, isNotificationForCurrentUser]
+    [userId, isNotificationForCurrentUser, scheduleCoalescedPersist, queryClient]
   );
 
   useWebSocket({
@@ -271,12 +349,11 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       );
       await markNotificationAsReadLocally(id, userId);
 
-      // Only invoke backend PATCH if user is authenticated and ID is a valid numeric backend entity ID [Finding 1]
       if (isAuthenticated && isBackendNumericId(id)) {
         try {
           await api.patch(`/notificacoes/${id}/lida`);
         } catch (error) {
-          console.warn(`[NotificationContext] Failed to sync read status for ${id} with server:`, error);
+          devWarn(`[NotificationContext] Failed to sync read status for ${id} with server:`, error);
         }
       }
     },
@@ -291,7 +368,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       try {
         await api.patch('/notificacoes/todas-lidas');
       } catch (error) {
-        console.warn('[NotificationContext] Failed to sync mark-all-read with server:', error);
+        devWarn('[NotificationContext] Failed to sync mark-all-read with server:', error);
       }
     }
   }, [isAuthenticated, userId]);
@@ -310,8 +387,12 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     const subscription = subscribeToNotifications((notificationEvent) => {
       const newItem = mapExpoNotificationToAppItem(notificationEvent, false);
       if (!isNotificationForCurrentUser(newItem)) return;
-      setNotifications((prev) => deduplicateNotifications([newItem, ...prev]));
-      saveNotificationLocally(newItem, userId);
+      setNotifications((prev) => {
+        const next = deduplicateNotifications([newItem, ...prev]);
+        notificationsRef.current = next;
+        return next;
+      });
+      scheduleCoalescedPersist(userId);
     });
 
     const responseSubscription = subscribeToNotificationResponses(async (response) => {
@@ -319,6 +400,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         const tappedItem = mapExpoNotificationToAppItem(response.notification, true);
         if (!isNotificationForCurrentUser(tappedItem)) return;
         let resolvedId = tappedItem.id;
+        let updatedList: AppNotificationItem[] = [];
         setNotifications((prev) => {
           const merged = deduplicateNotifications([tappedItem, ...prev]);
           const matched = merged.find(
@@ -330,11 +412,17 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
           if (matched) {
             resolvedId = matched.id;
           }
-          return merged.map((n) => (n.id === resolvedId ? { ...n, read: true } : n));
+          updatedList = merged.map((n) => (n.id === resolvedId ? { ...n, read: true } : n));
+          notificationsRef.current = updatedList;
+          return updatedList;
         });
-        await saveNotificationLocally({ ...tappedItem, id: resolvedId, read: true }, userId);
-        if (resolvedId) {
-          await markAsRead(resolvedId);
+        await saveNotificationsLocally(updatedList, userId, { skipDedupe: true });
+        if (isAuthenticated && resolvedId && isBackendNumericId(resolvedId)) {
+          try {
+            await api.patch(`/notificacoes/${resolvedId}/lida`);
+          } catch (error) {
+            devWarn(`[NotificationContext] Failed to sync read status for ${resolvedId}:`, error);
+          }
         }
       }
     });
@@ -343,9 +431,9 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       subscription?.remove();
       responseSubscription?.remove();
     };
-  }, [userId, markAsRead, isNotificationForCurrentUser]);
+  }, [isAuthenticated, userId, isNotificationForCurrentUser, scheduleCoalescedPersist]);
 
-  // 6. Push Token Registration
+  // 6. Push Token Registration (skips redundant backend POST when token hasn't changed)
   useEffect(() => {
     let active = true;
 
@@ -354,15 +442,16 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       return;
     }
 
-    registerForPushNotificationsAsync()
-      .then(async (token) => {
+    Promise.all([registerForPushNotificationsAsync(), getStoredPushToken()])
+      .then(async ([token, storedToken]) => {
         if (!token || !active) return;
         setPushToken(token);
-        await savePushToken(token);
-        await storePushToken(token);
+        if (token !== storedToken) {
+          await Promise.all([savePushToken(token), storePushToken(token)]);
+        }
       })
       .catch((err) => {
-        console.warn('[NotificationContext] Push registration error:', err);
+        devWarn('[NotificationContext] Push registration error:', err);
       });
 
     return () => {
@@ -372,7 +461,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
   // Derived unread counter
   const unreadCount = useMemo(
-    () => notifications.filter((n) => !n.read).length,
+    () => notifications.reduce((acc, n) => acc + (n.read ? 0 : 1), 0),
     [notifications]
   );
 
@@ -493,25 +582,48 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     [userId]
   );
 
+  const actionsValue = useMemo<NotificationActionsType>(
+    () => ({
+      markAsRead,
+      markAllAsRead,
+      clearAll,
+      refreshNotifications,
+      scheduleAppointmentNotification,
+      scheduleApprovalNotification,
+      scheduleCancellationNotification,
+      scheduleRescheduleNotification,
+    }),
+    [
+      markAsRead,
+      markAllAsRead,
+      clearAll,
+      refreshNotifications,
+      scheduleAppointmentNotification,
+      scheduleApprovalNotification,
+      scheduleCancellationNotification,
+      scheduleRescheduleNotification,
+    ]
+  );
+
+  const contextValue = useMemo<NotificationContextType>(
+    () => ({
+      notifications,
+      pushToken,
+      unreadCount,
+      isLoading,
+      ...actionsValue,
+    }),
+    [notifications, pushToken, unreadCount, isLoading, actionsValue]
+  );
+
   return (
-    <NotificationContext.Provider
-      value={{
-        notifications,
-        pushToken,
-        unreadCount,
-        isLoading,
-        markAsRead,
-        markAllAsRead,
-        clearAll,
-        refreshNotifications,
-        scheduleAppointmentNotification,
-        scheduleApprovalNotification,
-        scheduleCancellationNotification,
-        scheduleRescheduleNotification,
-      }}
-    >
-      {children}
-    </NotificationContext.Provider>
+    <NotificationActionsContext.Provider value={actionsValue}>
+      <UnreadNotificationCountContext.Provider value={unreadCount}>
+        <NotificationContext.Provider value={contextValue}>
+          {children}
+        </NotificationContext.Provider>
+      </UnreadNotificationCountContext.Provider>
+    </NotificationActionsContext.Provider>
   );
 }
 
@@ -519,6 +631,18 @@ export function useNotifications() {
   const context = useContext(NotificationContext);
   if (!context) {
     throw new Error('useNotifications deve ser utilizado dentro de um NotificationProvider');
+  }
+  return context;
+}
+
+export function useUnreadNotificationCount() {
+  return useContext(UnreadNotificationCountContext);
+}
+
+export function useNotificationActions() {
+  const context = useContext(NotificationActionsContext);
+  if (!context) {
+    throw new Error('useNotificationActions deve ser utilizado dentro de um NotificationProvider');
   }
   return context;
 }

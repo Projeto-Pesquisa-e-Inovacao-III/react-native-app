@@ -52,6 +52,7 @@ export default function PlansHistoryDetailsScreen() {
       return res.data;
     },
     enabled: !Number.isNaN(planId) && planId > 0,
+    staleTime: 10 * 60_000,
     retry: 1,
   });
 

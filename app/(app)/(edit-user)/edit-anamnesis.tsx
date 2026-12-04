@@ -10,7 +10,8 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryKeys } from '../../../src/constants/queryKeys';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Activity, ArrowLeft, Check, FileText, HeartPulse, Ruler, Undo2, Weight, X } from 'lucide-react-native';
 import SuccessModal from '../../../src/components/modals/SuccessModal';
@@ -44,6 +45,7 @@ const emptyData: AnamnesisData = {
 
 export default function EditAnamnesisScreen() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
   const [form, setForm] = useState<AnamnesisData>(emptyData);
   const [otherCondition, setOtherCondition] = useState('');
@@ -53,8 +55,9 @@ export default function EditAnamnesisScreen() {
   const [errorModalVisible, setErrorModalVisible] = useState(false);
 
   const query = useQuery<AnamnesisData>({
-    queryKey: ['anamnesisInfo'],
+    queryKey: queryKeys.anamnesisMe,
     queryFn: async () => (await getAnamnesis()).data,
+    staleTime: 2 * 60_000,
   });
 
   useEffect(() => {
@@ -125,6 +128,7 @@ export default function EditAnamnesisScreen() {
         rotina: form.rotina?.trim() || null,
         observacaoSaude: form.observacaoSaude?.trim() || null,
       });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.anamnesisMe });
       setSuccessModalVisible(true);
     } catch {
       setErrorModalVisible(true);

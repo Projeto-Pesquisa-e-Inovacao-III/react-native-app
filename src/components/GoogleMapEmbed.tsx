@@ -1,4 +1,4 @@
-import React from "react";
+import React, { memo, useCallback, useMemo } from "react";
 import {
   View,
   StyleSheet,
@@ -9,38 +9,29 @@ import {
 } from "react-native";
 import { WebView } from "react-native-webview";
 
+const ORIGIN_WHITELIST = ["*"];
+
 interface GoogleMapEmbedProps {
   endereco: string;
   height?: number;
   style?: StyleProp<ViewStyle>;
 }
 
-export function GoogleMapEmbed({
+export const GoogleMapEmbed = memo(function GoogleMapEmbed({
   endereco,
   height = 300,
   style,
 }: GoogleMapEmbedProps) {
-  if (!endereco || endereco === "Endereço não informado") {
-    return null;
-  }
+  const isEmpty = !endereco || endereco === "Endereço não informado";
 
-  const encodedAddress = encodeURIComponent(endereco);
-  const mapUrl = `https://www.google.com/maps?q=${encodedAddress}&output=embed`;
+  const mapUrl = useMemo(() => {
+    if (isEmpty) return "";
+    return `https://www.google.com/maps?q=${encodeURIComponent(endereco)}&output=embed`;
+  }, [endereco, isEmpty]);
 
-  if (Platform.OS === "web") {
-    return (
-      <View style={[styles.container, { height }, style]}>
-        {React.createElement("iframe", {
-          src: mapUrl,
-          style: { width: "100%", height: "100%", border: 0, borderRadius: 8 },
-          loading: "lazy",
-          title: "Mapa do Google",
-        })}
-      </View>
-    );
-  }
-
-  const htmlContent = `
+  const webViewSource = useMemo(() => {
+    if (!mapUrl) return undefined;
+    const htmlContent = `
     <!DOCTYPE html>
     <html>
       <head>
@@ -64,26 +55,50 @@ export function GoogleMapEmbed({
       </body>
     </html>
   `;
+    return { html: htmlContent, baseUrl: "https://www.google.com" };
+  }, [mapUrl]);
+
+  const renderLoading = useCallback(
+    () => (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="small" color="#19587A" />
+      </View>
+    ),
+    []
+  );
+
+  if (isEmpty || !webViewSource) {
+    return null;
+  }
+
+  if (Platform.OS === "web") {
+    return (
+      <View style={[styles.container, { height }, style]}>
+        {React.createElement("iframe", {
+          src: mapUrl,
+          style: { width: "100%", height: "100%", border: 0, borderRadius: 8 },
+          loading: "lazy",
+          title: "Mapa do Google",
+        })}
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.container, { height }, style]}>
       <WebView
-        originWhitelist={["*"]}
-        source={{ html: htmlContent, baseUrl: "https://www.google.com" }}
+        originWhitelist={ORIGIN_WHITELIST}
+        source={webViewSource}
         style={styles.webview}
         javaScriptEnabled={true}
         domStorageEnabled={true}
         startInLoadingState={true}
         scrollEnabled={false}
-        renderLoading={() => (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="small" color="#19587A" />
-          </View>
-        )}
+        renderLoading={renderLoading}
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {
