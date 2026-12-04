@@ -147,10 +147,6 @@ export default function Dashboard() {
             <ArrowLeft size={18} color="#475569" />
             <Text style={styles.backText}>Voltar</Text>
           </TouchableOpacity>
-          <View style={styles.adminBadge}>
-            <View style={styles.adminDot} />
-            <Text style={styles.adminBadgeText}>Painel Admin</Text>
-          </View>
         </View>
 
         <View style={styles.heading}>
@@ -158,7 +154,7 @@ export default function Dashboard() {
           <Text style={styles.headingSubtitle}>Acompanhe suas metricas e resultados.</Text>
         </View>
 
-        <View style={styles.tabSwitcher} accessibilityRole="tablist">
+        {/* <View style={styles.tabSwitcher} accessibilityRole="tablist">
           <Pressable
             style={[styles.tabButton, activeTab === "overview" && styles.tabButtonActive]}
             onPress={() => setActiveTab("overview")}
@@ -184,9 +180,9 @@ export default function Dashboard() {
               <Text style={styles.teamCountText}>3</Text>
             </View>
           </Pressable>
-        </View>
+        </View> */}
 
-        {activeTab === "overview" ? (
+        {/* {activeTab === "overview" ? ( */}
           <>
             {displayedError ? (
               <View style={styles.errorBox}>
@@ -220,9 +216,9 @@ export default function Dashboard() {
               </View>
             )}
           </>
-        ) : (
-          <DashboardTeam />
-        )}
+        {/* // ) : (
+        //   <DashboardTeam />
+        // )} */}
       </ScrollView>
     </View>
   );
