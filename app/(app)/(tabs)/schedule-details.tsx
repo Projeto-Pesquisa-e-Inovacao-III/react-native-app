@@ -200,7 +200,7 @@ export default function ScheduleDetailsScreen() {
   const last3Appointments: any[] = resumosData?.data?.content ?? [];
   const displayName = isAluno
     ? appointmentData?.personal?.nome
-    : appointmentData?.aluno?.nome;
+    : appointmentData?.aluno?.nome || appointmentData?.nome;
   const lastNote = appointmentData?.descricao || "";
 
   // 3. Recomendação de treino com IA (cacheada via React Query quando o painel é aberto)
@@ -496,10 +496,10 @@ export default function ScheduleDetailsScreen() {
   const displayRole = isAluno ? "Personal Trainer" : "Aluno";
   const displayAge = isAluno
     ? appointmentData?.personal?.idade
-    : appointmentData?.aluno?.idade;
+    : appointmentData?.aluno?.idade ?? appointmentData?.idade;
   const displayAvatar = isAluno
     ? appointmentData?.personal?.avatarUrl
-    : appointmentData?.aluno?.avatarUrl;
+    : appointmentData?.aluno?.avatarUrl || appointmentData?.foto;
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>

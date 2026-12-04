@@ -162,6 +162,24 @@ describe("ScheduleDetailsScreen", () => {
     ).not.toBeOnTheScreen();
   });
 
+  it("exibe os dados do aluno quando a resposta pendente usa campos no nível raiz", async () => {
+    const { aluno: _aluno, ...appointmentWithoutNestedStudent } = appointment;
+    findAppointmentById.mockResolvedValue({
+      data: {
+        ...appointmentWithoutNestedStudent,
+        status: "PENDENTE_PERSONAL_APROVACAO",
+        nome: "Maria",
+        idade: 25,
+      },
+    });
+    appointmentAtCalendar.mockResolvedValue({ data: [] });
+    await renderScreen();
+
+    expect(await screen.findByText("Maria")).toBeOnTheScreen();
+    expect(screen.getByText("25 anos")).toBeOnTheScreen();
+    expect(screen.queryByText("Nome não informado")).not.toBeOnTheScreen();
+  });
+
   it("não exibe o QR Code para um aluno não autenticado", async () => {
     useAuth.mockReturnValue({ roles: ["aluno"], isAuthenticated: false });
     findAppointmentById.mockResolvedValue({ data: appointment });
