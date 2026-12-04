@@ -15,6 +15,7 @@
     enable = true;
     platforms.version = [ "34" "35" "36" "37" ];
     buildTools.version = [ "34.0.0" "35.0.0" "36.0.0" "37.0.0" ];
+    cmake.version = [ "3.31.6" ];
     ndk = {
       enable = true;
       version = [ "27.1.12297006" ];
