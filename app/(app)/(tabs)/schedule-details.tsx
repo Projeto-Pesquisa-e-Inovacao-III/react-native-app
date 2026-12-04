@@ -621,7 +621,7 @@ export default function ScheduleDetailsScreen() {
             <View style={styles.row}>
               <View style={[styles.card, styles.infoCard]}>
                 <View style={styles.infoCardHeader}>
-                  <Building2 size={18} color="#667085" />
+                  <Building2 size={22} color="#19587A" />
                   <Text style={styles.infoCardLabel}>TIPO DE ATENDIMENTO</Text>
                 </View>
                 <Text style={styles.infoCardValue}>
@@ -634,7 +634,7 @@ export default function ScheduleDetailsScreen() {
 
               <View style={[styles.card, styles.infoCard]}>
                 <View style={styles.infoCardHeader}>
-                  <MapPin size={18} color="#667085" />
+                  <MapPin size={22} color="#19587A" />
                   <Text style={styles.infoCardLabel}>AMBIENTE</Text>
                 </View>
                 <Text style={styles.infoCardValue}>
@@ -1206,12 +1206,13 @@ const styles = StyleSheet.create({
   },
   infoCard: {
     flex: 1,
-    padding: 20,
+    padding: 18,
   },
   infoCardHeader: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     gap: 8,
+    minHeight: 32,
     marginBottom: 8,
   },
   infoCardLabel: {
