@@ -24,7 +24,9 @@ import {
 
 import { useAuth } from '../../../src/contexts/AuthContext';
 import { findUserData, softDelete, changePassword } from '../../../src/constants/user';
-import { updateSavedBiometricPassword } from '../../../src/services/biometricsService';
+import { queryKeys } from '../../../src/constants/queryKeys';
+import { clearBiometricCredentials, updateSavedBiometricPassword } from '../../../src/services/biometricsService';
+import { devError } from '../../../src/utils/logger';
 import { validatePassword } from '../../../src/utils/validacao';
 import InputWithIcon from '../../../src/components/InputWithIcon';
 import SuccessModal from '../../../src/components/modals/SuccessModal';
@@ -78,11 +80,12 @@ export default function SecurityScreen() {
   const [modalText, setModalText] = useState({ title: '', content: '' });
 
   const userInfo = useQuery<UserDataResponse>({
-    queryKey: ['userData'],
+    queryKey: queryKeys.currentUser,
     queryFn: async () => {
       const response = await findUserData();
       return response.data as UserDataResponse;
     },
+    staleTime: 2 * 60_000,
   });
 
   useEffect(() => {
@@ -188,7 +191,7 @@ export default function SecurityScreen() {
       });
       setOpenModal('success');
     } catch (error: any) {
-      console.error('Erro ao atualizar senha:', error);
+      devError('Erro ao atualizar senha:', error);
       setModalText({
         title: 'Houve um erro',
         content:
@@ -212,11 +215,11 @@ export default function SecurityScreen() {
     setDeleting(true);
     try {
       await softDelete();
-      await disableBiometrics();
+      await clearBiometricCredentials();
       await logout();
       router.replace('/(auth)/login');
     } catch (error: any) {
-      console.error('Erro ao apagar usuário:', error);
+      devError('Erro ao apagar usuário:', error);
       setModalText({
         title: 'Houve um erro',
         content:

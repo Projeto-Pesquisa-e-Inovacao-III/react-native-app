@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, Image, StyleSheet, ActivityIndicator } from 'react-native';
-import { api, BASE_URL } from '../services/api';
+import React, { memo, useState, useEffect, useMemo } from 'react';
+import { View, Text, StyleSheet, ActivityIndicator, Platform } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
+import { api, BASE_URL, getAuthToken, getCachedAuthToken } from '../services/api';
+import { devWarn } from '../utils/logger';
 
 interface UserAvatarProps {
   foto?: string;
@@ -9,11 +11,27 @@ interface UserAvatarProps {
   size?: number;
 }
 
-// Cache em memória para evitar requisições repetidas da mesma imagem
+const MAX_AVATAR_CACHE_SIZE = 80;
+
+// Bounded LRU-style memory cache (used for local preview overrides after upload & web blob URLs)
 export const avatarCache = new Map<string, string>();
+const inFlightWebRequests = new Map<string, Promise<string | null>>();
+
+function getInitials(name: string): string {
+  return name ? name.charAt(0).toUpperCase() : '?';
+}
 
 export function setCachedAvatar(filename: string, uri: string) {
+  if (avatarCache.has(filename)) {
+    avatarCache.delete(filename);
+  }
   avatarCache.set(filename, uri);
+  if (avatarCache.size > MAX_AVATAR_CACHE_SIZE) {
+    const oldestKey = avatarCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      avatarCache.delete(oldestKey);
+    }
+  }
 }
 
 export function clearCachedAvatar(filename?: string) {
@@ -21,135 +39,183 @@ export function clearCachedAvatar(filename?: string) {
     avatarCache.delete(filename);
   } else {
     avatarCache.clear();
+    void ExpoImage.clearMemoryCache?.();
   }
 }
 
-export default function UserAvatar({
+async function fetchWebAvatarBlobUrl(filename: string): Promise<string | null> {
+  const cached = avatarCache.get(filename);
+  if (cached) return cached;
+
+  const existingPromise = inFlightWebRequests.get(filename);
+  if (existingPromise) return existingPromise;
+
+  const promise = api
+    .get(`/usuarios/foto/${filename}`, { responseType: 'blob' })
+    .then(
+      (response) =>
+        new Promise<string | null>((resolve) => {
+          if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && response.data instanceof Blob) {
+            const objectUrl = URL.createObjectURL(response.data);
+            setCachedAvatar(filename, objectUrl);
+            resolve(objectUrl);
+            return;
+          }
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const dataUrl = typeof reader.result === 'string' ? reader.result : null;
+            if (dataUrl) setCachedAvatar(filename, dataUrl);
+            resolve(dataUrl);
+          };
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(response.data);
+        })
+    )
+    .catch((err) => {
+      devWarn('[UserAvatar] Erro ao buscar foto via API:', err?.response?.status, err?.message);
+      return null;
+    })
+    .finally(() => {
+      inFlightWebRequests.delete(filename);
+    });
+
+  inFlightWebRequests.set(filename, promise);
+  return promise;
+}
+
+const UserAvatar = memo(function UserAvatar({
   foto,
   userName = '',
   customImageUrl,
   size = 50,
 }: UserAvatarProps) {
   const [imageError, setImageError] = useState(false);
-  const [loading, setLoading] = useState(false);
 
-  function getInitials(name: string) {
-    return name ? name.charAt(0).toUpperCase() : '?';
-  }
-
-  // Verifica se é uma URI local (file://, content://, data:)
   const isLocalUri =
-    customImageUrl &&
+    !!customImageUrl &&
     (customImageUrl.startsWith('file://') ||
       customImageUrl.startsWith('content://') ||
-      customImageUrl.startsWith('data:'));
+      customImageUrl.startsWith('data:') ||
+      customImageUrl.startsWith('blob:'));
 
-  // Extrai o nome do arquivo da foto remota
   const rawFoto = foto || (customImageUrl && !isLocalUri ? customImageUrl : '');
   const cleanFoto = rawFoto.replace(/^"|"$/g, '').split('?')[0];
-  const fotoFilename = cleanFoto ? cleanFoto.split('/').pop() : null;
-  const isValidFilename = !!fotoFilename && fotoFilename !== 'null' && fotoFilename !== 'undefined' && fotoFilename.length > 3;
+  const fotoFilename = cleanFoto ? cleanFoto.split('/').pop() ?? null : null;
+  const isValidFilename =
+    !!fotoFilename &&
+    fotoFilename !== 'null' &&
+    fotoFilename !== 'undefined' &&
+    fotoFilename.length > 3;
 
-  const [loadedUri, setLoadedUri] = useState<string | null>(() => {
-    if (isLocalUri) return customImageUrl!;
-    if (isValidFilename && avatarCache.has(fotoFilename!)) {
-      return avatarCache.get(fotoFilename!)!;
-    }
-    return null;
-  });
+  const cachedOverride = isValidFilename ? avatarCache.get(fotoFilename!) ?? null : null;
 
+  const [authToken, setAuthTokenState] = useState<string | null>(() => getCachedAuthToken());
+  const [webUri, setWebUri] = useState<string | null>(() =>
+    Platform.OS === 'web' && isValidFilename ? cachedOverride : null
+  );
+  const [loading, setLoading] = useState<boolean>(false);
+
+  // Hydrate auth token once on native if not yet in memory cache
   useEffect(() => {
-    // Se o usuário selecionou uma imagem local recente
-    if (isLocalUri) {
-      setLoadedUri(customImageUrl!);
-      setImageError(false);
-      setLoading(false);
+    if (Platform.OS === 'web' || isLocalUri || !isValidFilename || cachedOverride || authToken) {
       return;
     }
+    let mounted = true;
+    void getAuthToken().then((token) => {
+      if (mounted && token) {
+        setAuthTokenState(token);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [isLocalUri, isValidFilename, cachedOverride, authToken]);
 
-    // Se não há foto configurada
-    if (!isValidFilename) {
-      setLoadedUri(null);
-      setImageError(false);
-      setLoading(false);
-      return;
-    }
-
-    const filename = fotoFilename!;
-
-    // Se já está em cache
-    if (avatarCache.has(filename)) {
-      setLoadedUri(avatarCache.get(filename)!);
-      setImageError(false);
-      setLoading(false);
-      return;
-    }
-
-    // Busca imagem autenticada via axios (que possui os cookies da sessão)
-    let isMounted = true;
-    setLoading(true);
+  // Web fallback: browsers don't send Authorization headers via <img>, so fetch deduplicated blob URL
+  useEffect(() => {
     setImageError(false);
+    if (Platform.OS !== 'web') return;
 
-    console.log('[UserAvatar] Buscando foto autenticada via API:', filename);
+    if (isLocalUri || !isValidFilename) {
+      setWebUri(null);
+      setLoading(false);
+      return;
+    }
 
-    api
-      .get(`/usuarios/foto/${filename}`, { responseType: 'blob' })
-      .then((response) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const base64Data = reader.result as string;
-          console.log('[UserAvatar] Foto convertida com sucesso para base64, tamanho:', base64Data?.length);
-          if (isMounted && base64Data) {
-            avatarCache.set(filename, base64Data);
-            setLoadedUri(base64Data);
-            setLoading(false);
-          }
-        };
-        reader.onerror = (e) => {
-          console.warn('[UserAvatar] Erro ao ler blob com FileReader:', e);
-          if (isMounted) {
-            setImageError(true);
-            setLoading(false);
-          }
-        };
-        reader.readAsDataURL(response.data);
-      })
-      .catch((err) => {
-        console.warn('[UserAvatar] Erro ao buscar foto via API:', err?.response?.status, err?.message);
-        if (isMounted) {
-          setImageError(true);
-          setLoading(false);
-        }
-      });
+    if (cachedOverride) {
+      setWebUri(cachedOverride);
+      setLoading(false);
+      return;
+    }
+
+    let mounted = true;
+    setLoading(true);
+    void fetchWebAvatarBlobUrl(fotoFilename!).then((uri) => {
+      if (!mounted) return;
+      if (uri) {
+        setWebUri(uri);
+      } else {
+        setImageError(true);
+      }
+      setLoading(false);
+    });
 
     return () => {
-      isMounted = false;
+      mounted = false;
     };
-  }, [foto, customImageUrl, isLocalUri, isValidFilename, fotoFilename]);
+  }, [isLocalUri, isValidFilename, fotoFilename, cachedOverride]);
 
-  const hasValidImage = !!loadedUri && !imageError;
+  const imageSource = useMemo(() => {
+    if (isLocalUri && customImageUrl) {
+      return { uri: customImageUrl };
+    }
+    if (!isValidFilename || !fotoFilename) {
+      return null;
+    }
+    if (cachedOverride) {
+      return { uri: cachedOverride };
+    }
+    if (Platform.OS === 'web') {
+      return webUri ? { uri: webUri } : null;
+    }
+    return {
+      uri: `${BASE_URL}/usuarios/foto/${fotoFilename}`,
+      headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+    };
+  }, [isLocalUri, customImageUrl, isValidFilename, fotoFilename, cachedOverride, webUri, authToken]);
+
+  const sizeStyle = useMemo(
+    () => ({ width: size, height: size, borderRadius: size / 2 }),
+    [size]
+  );
+
+  const hasValidImage = !!imageSource && !imageError;
   const initialFontSize = size >= 80 ? Math.round(size * 0.38) : 18;
+  const recyclingKey = isLocalUri ? customImageUrl : fotoFilename ?? undefined;
 
   return (
-    <View style={[styles.avatarContainer, { width: size, height: size, borderRadius: size / 2 }]}>
+    <View style={[styles.avatarContainer, sizeStyle]}>
       {loading && !hasValidImage && (
-        <View style={[styles.userWithoutAvatar, { width: size, height: size, borderRadius: size / 2 }]}>
+        <View style={[styles.userWithoutAvatar, sizeStyle]}>
           <ActivityIndicator size="small" color="#093A5D" />
         </View>
       )}
 
       {hasValidImage ? (
-        <Image
-          key={loadedUri}
-          source={{ uri: loadedUri }}
-          style={[styles.image, { width: size, height: size, borderRadius: size / 2 }]}
+        <ExpoImage
+          source={imageSource}
+          recyclingKey={recyclingKey}
+          cachePolicy="memory-disk"
+          contentFit="cover"
+          transition={120}
+          style={[styles.image, sizeStyle]}
           onError={(e) => {
-            console.warn('[UserAvatar] Erro no componente Image:', e.nativeEvent);
+            devWarn('[UserAvatar] Erro ao carregar imagem:', e.error);
             setImageError(true);
           }}
         />
       ) : !loading ? (
-        <View style={[styles.userWithoutAvatar, { width: size, height: size, borderRadius: size / 2 }]}>
+        <View style={[styles.userWithoutAvatar, sizeStyle]}>
           <Text style={[styles.initialText, { fontSize: initialFontSize }]}>
             {getInitials(userName)}
           </Text>
@@ -157,7 +223,9 @@ export default function UserAvatar({
       ) : null}
     </View>
   );
-}
+});
+
+export default UserAvatar;
 
 const styles = StyleSheet.create({
   avatarContainer: {
@@ -168,7 +236,6 @@ const styles = StyleSheet.create({
   },
   image: {
     backgroundColor: '#CCCCCC',
-    resizeMode: 'cover',
   },
   userWithoutAvatar: {
     backgroundColor: '#B6D0DD', // --color-carol-light

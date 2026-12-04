@@ -1,11 +1,10 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Modal,
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
-  Animated,
 } from 'react-native';
 
 type Props = {
@@ -18,8 +17,12 @@ type Props = {
   isDestructive?: boolean;
 };
 
-export default function ConfirmModal({
-  visible,
+export default function ConfirmModal(props: Props) {
+  if (!props.visible) return null;
+  return <ConfirmModalContent {...props} />;
+}
+
+function ConfirmModalContent({
   title,
   content,
   confirmText = 'Confirmar',
@@ -29,43 +32,41 @@ export default function ConfirmModal({
 }: Props) {
   const [countdown, setCountdown] = useState(2);
   const [loading, setLoading] = useState(false);
-  const fadeAnim = useState(new Animated.Value(0))[0];
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
-    if (visible) {
-      setCountdown(2);
-      setLoading(false);
-      Animated.timing(fadeAnim, { toValue: 1, duration: 200, useNativeDriver: true }).start();
+    isMountedRef.current = true;
+    const interval = setInterval(() => {
+      setCountdown((prev) => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
 
-      const interval = setInterval(() => {
-        setCountdown((prev) => {
-          if (prev <= 1) {
-            clearInterval(interval);
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
-
-      return () => clearInterval(interval);
-    } else {
-      fadeAnim.setValue(0);
-    }
-  }, [visible]);
+    return () => {
+      isMountedRef.current = false;
+      clearInterval(interval);
+    };
+  }, []);
 
   async function handleConfirm() {
     setLoading(true);
     try {
       await onConfirm();
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
       onClose();
     }
   }
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Animated.View style={[styles.overlay, { opacity: fadeAnim }]}>
+    <Modal visible={true} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.overlay}>
         <View style={styles.card}>
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.content}>{content}</Text>
@@ -99,7 +100,7 @@ export default function ConfirmModal({
             </TouchableOpacity>
           </View>
         </View>
-      </Animated.View>
+      </View>
     </Modal>
   );
 }

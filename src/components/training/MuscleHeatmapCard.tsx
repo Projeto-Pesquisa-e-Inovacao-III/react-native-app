@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Body from 'react-native-body-highlighter';
 import type { ExtendedBodyPart, Slug } from 'react-native-body-highlighter';
@@ -117,9 +117,11 @@ type MuscleHeatmapCardProps = {
   compact?: boolean;
 };
 
+const EMPTY_DISTRIBUTION: MuscleDistributionItem[] = [];
+
 // ─── Component ───────────────────────────────────────────────────────
-export default function MuscleHeatmapCard({
-  distribuicaoMuscular = [],
+const MuscleHeatmapCard = memo(function MuscleHeatmapCard({
+  distribuicaoMuscular = EMPTY_DISTRIBUTION,
   maxTreinosGrupo: _maxTreinosGrupoLegacy,
   compact = false,
 }: MuscleHeatmapCardProps) {
@@ -206,12 +208,51 @@ export default function MuscleHeatmapCard({
     return parts;
   }, [slugTotals, maxSlugTotal, selectedSlug]);
 
-  const handleBodyPartPress = (part: ExtendedBodyPart) => {
+  const handleBodyPartPress = useCallback((part: ExtendedBodyPart) => {
     if (!part.slug) return;
     if (part.slug in SLUG_TO_MUSCLE_GROUPS) {
       setSelectedSlug((prev) => (prev === part.slug ? null : part.slug as Slug));
     }
-  };
+  }, []);
+
+  // Memoize tooltip breakdown for selected slug (avoids localeCompare sort every render)
+  const selectedDetail = useMemo(() => {
+    if (!selectedSlug) return null;
+
+    const groups = SLUG_TO_MUSCLE_GROUPS[selectedSlug] ?? [];
+    const regionLabel = SLUG_REGION_LABELS[selectedSlug] ?? selectedSlug;
+    const slugTotal = slugTotals.get(selectedSlug) ?? 0;
+
+    if (groups.length === 1) {
+      const group = groups[0];
+      const item = distributionMap.get(group);
+      return {
+        kind: 'single' as const,
+        label: MUSCLE_GROUP_LABELS[group],
+        count: item?.quantidade ?? 0,
+        pct: item?.percentual ?? 0,
+      };
+    }
+
+    const breakdown = groups
+      .map((g) => ({
+        group: g,
+        label: MUSCLE_GROUP_LABELS[g],
+        quantidade: distributionMap.get(g)?.quantidade ?? 0,
+        percentual: distributionMap.get(g)?.percentual ?? 0,
+      }))
+      .sort((a, b) => {
+        if (b.quantidade !== a.quantidade) return b.quantidade - a.quantidade;
+        return a.label.localeCompare(b.label, 'pt-BR');
+      });
+
+    return {
+      kind: 'multi' as const,
+      regionLabel,
+      slugTotal,
+      breakdown,
+    };
+  }, [selectedSlug, slugTotals, distributionMap]);
 
   // isEmpty: no valid training at all
   const isEmpty = totalValido === 0 && unmappedGroups.length === 0;
@@ -231,9 +272,8 @@ export default function MuscleHeatmapCard({
     );
   }
 
-  // Build tooltip content for selected slug
   const renderDetailContent = () => {
-    if (!selectedSlug) {
+    if (!selectedDetail) {
       return (
         <Text style={styles.detailHint}>
           Toque em um músculo para ver detalhes
@@ -241,48 +281,24 @@ export default function MuscleHeatmapCard({
       );
     }
 
-    const groups = SLUG_TO_MUSCLE_GROUPS[selectedSlug] ?? [];
-    const regionLabel = SLUG_REGION_LABELS[selectedSlug] ?? selectedSlug;
-    const slugTotal = slugTotals.get(selectedSlug) ?? 0;
-
-    if (groups.length === 1) {
-      // 1:1 slug — simple display
-      const group = groups[0];
-      const item = distributionMap.get(group);
-      const count = item?.quantidade ?? 0;
-      const pct = item?.percentual ?? 0;
+    if (selectedDetail.kind === 'single') {
       return (
         <Text style={styles.detailText}>
-          <Text style={styles.detailName}>
-            {MUSCLE_GROUP_LABELS[group]}
-          </Text>
+          <Text style={styles.detailName}>{selectedDetail.label}</Text>
           {' • '}
-          {count} {count === 1 ? 'treino' : 'treinos'} (
-          {percentFormatter.format(pct)}%)
+          {selectedDetail.count} {selectedDetail.count === 1 ? 'treino' : 'treinos'} (
+          {percentFormatter.format(selectedDetail.pct)}%)
         </Text>
       );
     }
 
-    // N:1 slug — breakdown
-    const breakdown = groups
-      .map((g) => ({
-        group: g,
-        label: MUSCLE_GROUP_LABELS[g],
-        quantidade: distributionMap.get(g)?.quantidade ?? 0,
-        percentual: distributionMap.get(g)?.percentual ?? 0,
-      }))
-      .sort((a, b) => {
-        if (b.quantidade !== a.quantidade) return b.quantidade - a.quantidade;
-        return a.label.localeCompare(b.label, 'pt-BR');
-      });
-
     return (
       <View>
         <Text style={styles.detailText}>
-          <Text style={styles.detailName}>{regionLabel}</Text>
-          {' '}({slugTotal} {slugTotal === 1 ? 'treino' : 'treinos'} no total)
+          <Text style={styles.detailName}>{selectedDetail.regionLabel}</Text>
+          {' '}({selectedDetail.slugTotal} {selectedDetail.slugTotal === 1 ? 'treino' : 'treinos'} no total)
         </Text>
-        {breakdown.map((item) => (
+        {selectedDetail.breakdown.map((item) => (
           <Text key={item.group} style={styles.breakdownText}>
             {item.label} • {item.quantidade} {item.quantidade === 1 ? 'treino' : 'treinos'} (
             {percentFormatter.format(item.percentual)}%)
@@ -358,7 +374,9 @@ export default function MuscleHeatmapCard({
       </View>
     </View>
   );
-}
+});
+
+export default MuscleHeatmapCard;
 
 const styles = StyleSheet.create({
   card: {

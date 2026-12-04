@@ -10,7 +10,8 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryKeys } from '../../../../src/constants/queryKeys';
 import {
   Activity,
   AlertTriangle,
@@ -149,15 +150,17 @@ export default function ViewUserDataScreen() {
   const userId = Array.isArray(id) ? id[0] : id;
 
   const userQuery = useQuery<UserData>({
-    queryKey: ['userData', userId],
+    queryKey: queryKeys.userById(userId),
     queryFn: async () => (await getById(userId!)).data as UserData,
     enabled: !!userId,
+    staleTime: 2 * 60_000,
   });
 
   const anamnesisQuery = useQuery<AnamnesisData>({
-    queryKey: ['anamnesisData', userId],
+    queryKey: queryKeys.anamnesisByUser(userId),
     queryFn: async () => (await getAnamnesisById(userId!)).data as AnamnesisData,
     enabled: !!userId,
+    staleTime: 2 * 60_000,
   });
 
   const [resumePage, setResumePage] = React.useState(0);
@@ -165,6 +168,8 @@ export default function ViewUserDataScreen() {
     queryKey: ['appointmentResumes', userId, resumePage],
     queryFn: async () => (await getAppointmentResumes(Number(userId), resumePage, 3)).data as ResumeResponse,
     enabled: !!userId && canSeeResumes,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
   });
 
   const user = userQuery.data;
@@ -206,7 +211,7 @@ export default function ViewUserDataScreen() {
     <View style={styles.screen}>
       <ScrollView
         contentContainerStyle={{ paddingTop: Math.max(insets.top, 18), paddingBottom: Math.max(insets.bottom, 32) + 60 }}
-        refreshControl={<RefreshControl refreshing={userQuery.isFetching || anamnesisQuery.isFetching} onRefresh={() => { userQuery.refetch(); anamnesisQuery.refetch(); queryClient.invalidateQueries({ queryKey: ['studentTrainingMetrics', Number(userId), 90] }); }} colors={['#093A5D']} />}
+        refreshControl={<RefreshControl refreshing={userQuery.isFetching || anamnesisQuery.isFetching || resumesQuery.isFetching} onRefresh={() => { void Promise.all([userQuery.refetch(), anamnesisQuery.refetch(), canSeeResumes ? resumesQuery.refetch() : Promise.resolve(), queryClient.invalidateQueries({ queryKey: queryKeys.studentTrainingMetrics(Number(userId), 90) })]); }} colors={['#093A5D']} />}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.container}>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Modal,
   View,
@@ -6,14 +6,16 @@ import {
   StyleSheet,
   TouchableOpacity,
   Dimensions,
+  useWindowDimensions,
   Animated,
   Platform,
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Flashlight, FlashlightOff, X, AlertCircle, CheckCircle2, RefreshCw } from 'lucide-react-native';
 
-const { width } = Dimensions.get('window');
-const SCAN_AREA_SIZE = Math.min(width * 0.72, 280);
+const { width: INITIAL_WIDTH } = Dimensions.get('window');
+const SCAN_AREA_SIZE = Math.min(INITIAL_WIDTH * 0.72, 280);
+const BARCODE_SCANNER_SETTINGS = { barcodeTypes: ['qr' as const] };
 
 type Props = {
   visible: boolean;
@@ -65,13 +67,19 @@ function extractAppointmentId(scannedData: string): number | null {
   return null;
 }
 
-export default function QRCodeScannerModal({
-  visible,
+export default function QRCodeScannerModal(props: Props) {
+  if (!props.visible) return null;
+  return <QRCodeScannerModalContent {...props} />;
+}
+
+function QRCodeScannerModalContent({
   appointmentId,
   studentName,
   onClose,
   onSuccess,
 }: Props) {
+  const { width } = useWindowDimensions();
+  const scanAreaSize = Math.min(width * 0.72, 280);
   const [permission, requestPermission] = useCameraPermissions();
   const [torch, setTorch] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -80,46 +88,49 @@ export default function QRCodeScannerModal({
 
   // Scanning laser animation
   const scanAnim = useRef(new Animated.Value(0)).current;
+  const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (visible && scanStatus === 'idle') {
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(scanAnim, {
-            toValue: 1,
-            duration: 2000,
-            useNativeDriver: true,
-          }),
-          Animated.timing(scanAnim, {
-            toValue: 0,
-            duration: 2000,
-            useNativeDriver: true,
-          }),
-        ]),
-      ).start();
-    } else {
+    return () => {
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (scanStatus !== 'idle') {
       scanAnim.stopAnimation();
+      return;
     }
-  }, [visible, scanStatus, scanAnim]);
 
-  // Reset state when visibility changes
-  useEffect(() => {
-    if (visible) {
-      setTorch(false);
-      setIsProcessing(false);
-      setScanStatus('idle');
-      setErrorMessage('');
-    }
-  }, [visible]);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(scanAnim, {
+          toValue: 1,
+          duration: 2000,
+          useNativeDriver: true,
+        }),
+        Animated.timing(scanAnim, {
+          toValue: 0,
+          duration: 2000,
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+
+    return () => {
+      loop.stop();
+      scanAnim.setValue(0);
+    };
+  }, [scanStatus, scanAnim]);
 
   function handleBarcodeScanned({ data }: { type: string; data: string }) {
     if (isProcessing || scanStatus !== 'idle') return;
 
     setIsProcessing(true);
     const scannedId = extractAppointmentId(data);
-    // appointmentId às vezes chega como string (ex.: vindo de route params do
-    // Expo Router), mesmo a prop sendo tipada como number. Normalizamos os dois
-    // lados para number antes de comparar, senão "101" === 101 falha sempre.
     const expectedId = Number(appointmentId);
 
     if (__DEV__) {
@@ -127,13 +138,12 @@ export default function QRCodeScannerModal({
     }
 
     if (scannedId !== null && !Number.isNaN(expectedId) && scannedId === expectedId) {
-      // Success!
       setScanStatus('success');
-      setTimeout(() => {
+      if (successTimerRef.current) clearTimeout(successTimerRef.current);
+      successTimerRef.current = setTimeout(() => {
         onSuccess();
       }, 700);
     } else {
-      // Invalid code or different appointment
       setScanStatus('error');
       if (Number.isNaN(expectedId)) {
         setErrorMessage('Agendamento inválido para validação. Feche e tente novamente.');
@@ -152,24 +162,26 @@ export default function QRCodeScannerModal({
   }
 
   function handleSimulateSuccess() {
-    // Helpful dev fallback for emulators or testing
     setIsProcessing(true);
     setScanStatus('success');
-    setTimeout(() => {
+    if (successTimerRef.current) clearTimeout(successTimerRef.current);
+    successTimerRef.current = setTimeout(() => {
       onSuccess();
     }, 500);
   }
 
-  const translateY = scanAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, SCAN_AREA_SIZE - 4],
-  });
-
-  if (!visible) return null;
+  const translateY = useMemo(
+    () =>
+      scanAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, scanAreaSize - 4],
+      }),
+    [scanAnim, scanAreaSize]
+  );
 
   return (
     <Modal
-      visible={visible}
+      visible={true}
       animationType="slide"
       transparent={false}
       onRequestClose={onClose}
@@ -218,9 +230,7 @@ export default function QRCodeScannerModal({
               style={StyleSheet.absoluteFill}
               facing="back"
               enableTorch={torch}
-              barcodeScannerSettings={{
-                barcodeTypes: ['qr'],
-              }}
+              barcodeScannerSettings={BARCODE_SCANNER_SETTINGS}
               onBarcodeScanned={isProcessing ? undefined : handleBarcodeScanned}
             />
 

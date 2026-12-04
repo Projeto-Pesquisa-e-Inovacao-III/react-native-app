@@ -152,7 +152,12 @@ const WEEKDAY_PT: Record<number, string> = {
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export default function NewExperimentalEvent({
+export default function NewExperimentalEvent(props: Props) {
+  if (!props.visible) return null;
+  return <NewExperimentalEventContent {...props} />;
+}
+
+function NewExperimentalEventContent({
   visible,
   onClose,
   onSuccess,
@@ -308,11 +313,12 @@ export default function NewExperimentalEvent({
     }
   }, [visible, loadPersonals]);
 
-  // Carrega apenas quando visível
+  // Limpa timer de CEP ao desmontar
   useEffect(() => {
-    if (!visible) return;
-    loadPersonals();
-  }, [visible, loadPersonals]);
+    return () => {
+      if (cepTimer.current) clearTimeout(cepTimer.current);
+    };
+  }, []);
 
   // ── Load disabled weekdays for selected personal (apenas quando visível) ───
   useEffect(() => {
@@ -345,26 +351,31 @@ export default function NewExperimentalEvent({
         }));
         setDynamicSchedules(slots);
         const periods = Array.from(new Set(slots.map((s) => getPeriod(s.startHour))));
-        if (periods.length > 0 && !periods.includes(period)) setPeriod(periods[0]);
+        if (periods.length > 0) {
+          setPeriod((prev) => (periods.includes(prev) ? prev : periods[0]));
+        }
       } else {
         setDynamicSchedules([]);
       }
     } catch (err) {
-      console.error("Erro ao carregar horários disponíveis:", err);
+      if (__DEV__) {
+        console.error("Erro ao carregar horários disponíveis:", err);
+      }
       setDynamicSchedules([]);
     } finally {
       setLoadingHours(false);
     }
-  }, [period]);
+  }, []);
 
   useEffect(() => {
-    if (selectedPersonalId && date) {
-      fetchHours(selectedPersonalId, date, classType);
+    if (visible && selectedPersonalId && date) {
+      void fetchHours(selectedPersonalId, date, classType);
     }
-  }, [selectedPersonalId, date, classType, fetchHours]);
+  }, [visible, selectedPersonalId, date, classType, fetchHours]);
 
   // ── Load saved addresses ───────────────────────────────────────────────────
   useEffect(() => {
+    if (!visible) return;
     let mounted = true;
     setLoadingAddresses(true);
     getUserAddresses()
@@ -386,7 +397,7 @@ export default function NewExperimentalEvent({
       .catch(() => {})
       .finally(() => { if (mounted) setLoadingAddresses(false); });
     return () => { mounted = false; };
-  }, []);
+  }, [visible]);
 
   // ── Computed ───────────────────────────────────────────────────────────────
   const selectedPersonal = useMemo(
@@ -494,9 +505,6 @@ export default function NewExperimentalEvent({
   function goToStep2() {
     if (validateStep1()) {
       setStep(2);
-      if (selectedPersonalId && date) {
-        fetchHours(selectedPersonalId, date, classType);
-      }
     }
   }
 
@@ -674,35 +682,37 @@ export default function NewExperimentalEvent({
               </Text>
             </View>
 
-            {/* Atalhos de Auto-preenchimento */}
-            <View style={styles.devSection}>
-              <Text style={styles.devLabel}>Atalhos de Teste:</Text>
-              <View style={styles.devButtonsRow}>
-                <TouchableOpacity
-                  style={styles.btnAutoFill}
-                  onPress={handleAutoFillStudent}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.btnAutoFillText}>Carlos (M)</Text>
-                </TouchableOpacity>
+            {/* Atalhos de Auto-preenchimento (apenas dev) */}
+            {__DEV__ && (
+              <View style={styles.devSection}>
+                <Text style={styles.devLabel}>Atalhos de Teste:</Text>
+                <View style={styles.devButtonsRow}>
+                  <TouchableOpacity
+                    style={styles.btnAutoFill}
+                    onPress={handleAutoFillStudent}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.btnAutoFillText}>Carlos (M)</Text>
+                  </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={styles.btnAutoFill}
-                  onPress={handleAutoFillStudent2}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.btnAutoFillText}>Mariana (F)</Text>
-                </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.btnAutoFill}
+                    onPress={handleAutoFillStudent2}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.btnAutoFillText}>Mariana (F)</Text>
+                  </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={styles.btnAutoFill}
-                  onPress={handleAutoFillAll}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.btnAutoFillText}>Preencher Tudo</Text>
-                </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.btnAutoFill}
+                    onPress={handleAutoFillAll}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.btnAutoFillText}>Preencher Tudo</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
-            </View>
+            )}
 
             <Text style={styles.sectionTitle}>Nome completo *</Text>
             <TextInput

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react-native';
 
@@ -20,6 +20,8 @@ type MonthlyCalendarProps = {
 };
 
 const dayLabels = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+const EMPTY_EVENTS: CalendarEvent[] = [];
+const EMPTY_STRINGS: string[] = [];
 
 const WEEKDAY_PT: Record<number, string> = {
   0: 'domingo',
@@ -31,8 +33,13 @@ const WEEKDAY_PT: Record<number, string> = {
   6: 'sabado',
 };
 
+const MONTH_FORMATTER = new Intl.DateTimeFormat('pt-BR', {
+  month: 'long',
+  year: 'numeric',
+});
+
 function formatMonthLabel(date: Date) {
-  return new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(date);
+  return MONTH_FORMATTER.format(date);
 }
 
 function toISODate(date: Date) {
@@ -78,20 +85,109 @@ function getDotColor(status?: string) {
   return '#1C6AAB';
 }
 
-export default function MonthlyCalendar({
+const DayCell = memo(function DayCell({
+  value,
+  isoKey,
+  isSelected,
+  isToday,
+  isPastDay,
+  isDisabledDay,
+  dayEvents,
+  hasEvents,
+  onDateSelect,
+}: {
+  value: Date;
+  isoKey: string;
+  isSelected: boolean;
+  isToday: boolean;
+  isPastDay: boolean;
+  isDisabledDay: boolean;
+  dayEvents: CalendarEvent[];
+  hasEvents: boolean;
+  onDateSelect?: (date: Date, dateString: string) => void;
+}) {
+  const handlePress = useCallback(() => {
+    if (isDisabledDay) return;
+    onDateSelect?.(value, isoKey);
+  }, [isDisabledDay, onDateSelect, value, isoKey]);
+
+  return (
+    <Pressable
+      disabled={isDisabledDay}
+      style={[
+        styles.dayCell,
+        isPastDay && !isSelected && !isDisabledDay && styles.dayCellPast,
+        isToday && !isSelected && !isDisabledDay && styles.dayCellToday,
+        isDisabledDay && styles.dayCellDisabled,
+        isSelected && !isDisabledDay && styles.dayCellSelected,
+      ]}
+      onPress={handlePress}
+    >
+      <Text
+        style={[
+          styles.dayNumber,
+          isPastDay && !isSelected && !isDisabledDay && styles.dayNumberPast,
+          isToday && !isSelected && !isDisabledDay && styles.dayNumberToday,
+          isDisabledDay && styles.dayNumberDisabled,
+          isSelected && !isDisabledDay && styles.dayNumberSelected,
+        ]}
+      >
+        {value.getDate()}
+      </Text>
+
+      {hasEvents && (
+        <View style={styles.dotsRow}>
+          {dayEvents.length > 0 ? (
+            dayEvents.slice(0, 3).map((ev, evIdx) => (
+              <View
+                key={`${ev.agendamentoId ?? evIdx}`}
+                style={[
+                  styles.dayDot,
+                  {
+                    backgroundColor: isSelected
+                      ? '#FFFFFF'
+                      : getDotColor(ev.status),
+                  },
+                ]}
+              />
+            ))
+          ) : (
+            <View
+              style={[
+                styles.dayDot,
+                { backgroundColor: isSelected ? '#FFFFFF' : '#1C6AAB' },
+              ]}
+            />
+          )}
+        </View>
+      )}
+    </Pressable>
+  );
+});
+
+const MonthlyCalendar = memo(function MonthlyCalendar({
   currentMonth: propMonth,
   selectedDate: propSelectedDate,
   onDateSelect,
   onMonthChange,
-  calendarEvents = [],
-  disabledDays = [],
-  disabledDates = [],
+  calendarEvents = EMPTY_EVENTS,
+  disabledDays = EMPTY_STRINGS,
+  disabledDates = EMPTY_STRINGS,
   hasEventOnDate,
 }: MonthlyCalendarProps) {
   const [internalMonth, setInternalMonth] = useState(() => new Date());
   const activeMonth = propMonth ?? internalMonth;
+  const activeYear = activeMonth.getFullYear();
+  const activeMonthIndex = activeMonth.getMonth();
 
-  const monthDays = useMemo(() => getMonthMatrix(activeMonth), [activeMonth]);
+  const monthDays = useMemo(
+    () => getMonthMatrix(new Date(activeYear, activeMonthIndex, 1)),
+    [activeYear, activeMonthIndex]
+  );
+  const monthLabel = useMemo(
+    () => formatMonthLabel(new Date(activeYear, activeMonthIndex, 1)),
+    [activeYear, activeMonthIndex]
+  );
   const weeks = useMemo(() => {
     const result: (Date | null)[][] = [];
     for (let i = 0; i < monthDays.length; i += 7) {
@@ -103,6 +199,9 @@ export default function MonthlyCalendar({
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), now.getDate());
   }, []);
+
+  const disabledDaysSet = useMemo(() => new Set(disabledDays), [disabledDays]);
+  const disabledDatesSet = useMemo(() => new Set(disabledDates), [disabledDates]);
 
   const normalizedSelectedDate = useMemo(() => {
     if (!propSelectedDate) return null;
@@ -135,17 +234,19 @@ export default function MonthlyCalendar({
     return map;
   }, [calendarEvents]);
 
-  const goToPreviousMonth = () => {
-    const next = new Date(activeMonth.getFullYear(), activeMonth.getMonth() - 1, 1);
+  const goToPreviousMonth = useCallback(() => {
+    const next = new Date(activeYear, activeMonthIndex - 1, 1);
     setInternalMonth(next);
     onMonthChange?.(next);
-  };
+  }, [activeYear, activeMonthIndex, onMonthChange]);
 
-  const goToNextMonth = () => {
-    const next = new Date(activeMonth.getFullYear(), activeMonth.getMonth() + 1, 1);
+  const goToNextMonth = useCallback(() => {
+    const next = new Date(activeYear, activeMonthIndex + 1, 1);
     setInternalMonth(next);
     onMonthChange?.(next);
-  };
+  }, [activeYear, activeMonthIndex, onMonthChange]);
+
+  const todayTime = today.getTime();
 
   return (
     <View style={styles.calendarContainer}>
@@ -162,7 +263,7 @@ export default function MonthlyCalendar({
 
         <View style={styles.monthTitleWrap}>
           <CalendarDays size={18} color="#1C6AAB" />
-          <Text style={styles.monthTitle}>{formatMonthLabel(activeMonth)}</Text>
+          <Text style={styles.monthTitle}>{monthLabel}</Text>
         </View>
 
         <TouchableOpacity
@@ -196,77 +297,32 @@ export default function MonthlyCalendar({
               const isoKey = toISODate(value);
               const isSelected = normalizedSelectedDate ? isSameDay(value, normalizedSelectedDate) : false;
               const isToday = isSameDay(value, today);
-              const dayDate = new Date(value.getFullYear(), value.getMonth(), value.getDate());
-              const isPastDay = dayDate.getTime() < today.getTime();
-              const isPastOrToday = dayDate.getTime() <= today.getTime();
+              const dayTime = value.getTime();
+              const isPastDay = dayTime < todayTime;
+              const isPastOrToday = dayTime <= todayTime;
 
               const weekdayKey = WEEKDAY_PT[value.getDay()];
-              const isRuleDisabled = disabledDays.includes(weekdayKey) || disabledDates.includes(isoKey);
+              const isRuleDisabled = disabledDaysSet.has(weekdayKey) || disabledDatesSet.has(isoKey);
 
-              const dayEvents = eventsByDay.get(isoKey) ?? [];
+              const dayEvents = eventsByDay.get(isoKey) ?? EMPTY_EVENTS;
               const hasEvents = dayEvents.length > 0 || (hasEventOnDate?.(value) ?? false);
 
-              // Regra das 24 horas: dias de hoje ou passados (< 24h) ficam cinzas e não clicáveis,
-              // a menos que já possuam agendamentos para visualização via popup.
               const is24hDisabled = isPastOrToday && !hasEvents;
               const isDisabledDay = (isRuleDisabled && !hasEvents) || is24hDisabled;
 
               return (
-                <Pressable
+                <DayCell
                   key={isoKey}
-                  disabled={isDisabledDay}
-                  style={[
-                    styles.dayCell,
-                    isPastDay && !isSelected && !isDisabledDay && styles.dayCellPast,
-                    isToday && !isSelected && !isDisabledDay && styles.dayCellToday,
-                    isDisabledDay && styles.dayCellDisabled,
-                    isSelected && !isDisabledDay && styles.dayCellSelected,
-                  ]}
-                  onPress={() => {
-                    if (isDisabledDay) return;
-                    onDateSelect?.(value, isoKey);
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.dayNumber,
-                      isPastDay && !isSelected && !isDisabledDay && styles.dayNumberPast,
-                      isToday && !isSelected && !isDisabledDay && styles.dayNumberToday,
-                      isDisabledDay && styles.dayNumberDisabled,
-                      isSelected && !isDisabledDay && styles.dayNumberSelected,
-                    ]}
-                  >
-                    {value.getDate()}
-                  </Text>
-
-                  {/* Indicadores de Evento (Dots coloridos por status) */}
-                  {hasEvents && (
-                    <View style={styles.dotsRow}>
-                      {dayEvents.length > 0 ? (
-                        dayEvents.slice(0, 3).map((ev, evIdx) => (
-                          <View
-                            key={`${ev.agendamentoId ?? evIdx}`}
-                            style={[
-                              styles.dayDot,
-                              {
-                                backgroundColor: isSelected
-                                  ? '#FFFFFF'
-                                  : getDotColor(ev.status),
-                              },
-                            ]}
-                          />
-                        ))
-                      ) : (
-                        <View
-                          style={[
-                            styles.dayDot,
-                            { backgroundColor: isSelected ? '#FFFFFF' : '#1C6AAB' },
-                          ]}
-                        />
-                      )}
-                    </View>
-                  )}
-                </Pressable>
+                  value={value}
+                  isoKey={isoKey}
+                  isSelected={isSelected}
+                  isToday={isToday}
+                  isPastDay={isPastDay}
+                  isDisabledDay={isDisabledDay}
+                  dayEvents={dayEvents}
+                  hasEvents={hasEvents}
+                  onDateSelect={onDateSelect}
+                />
               );
             })}
           </View>
@@ -274,7 +330,9 @@ export default function MonthlyCalendar({
       </View>
     </View>
   );
-}
+});
+
+export default MonthlyCalendar;
 
 const styles = StyleSheet.create({
   calendarContainer: {

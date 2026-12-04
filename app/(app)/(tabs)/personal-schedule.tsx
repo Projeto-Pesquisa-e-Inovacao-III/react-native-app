@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { memo, useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -12,7 +12,6 @@ import {
 } from "react-native";
 import {
   ArrowUpRight,
-  Calendar,
   CalendarDays,
   CalendarClock,
   Check,
@@ -26,8 +25,7 @@ import {
   X,
 } from "lucide-react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { format, parseISO } from "date-fns";
-import { ptBR } from "date-fns/locale";
+import { format } from "date-fns";
 import { useRouter } from "expo-router";
 import {
   findPersonalRequests,
@@ -35,6 +33,7 @@ import {
   refuseAppointment,
   findAppointmentById,
 } from "../../../src/constants/schedule";
+import { queryKeys } from "../../../src/constants/queryKeys";
 import ScreenHeader from "../../../src/components/ScreenHeader";
 import NotificationCenterModal from "../../../src/components/modals/NotificationCenterModal";
 import { useNotifications } from "../../../src/contexts/NotificationContext";
@@ -57,6 +56,30 @@ export type PersonalScheduleEvent = {
 };
 
 const weekDays = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
+const EMPTY_EVENTS: PersonalScheduleEvent[] = [];
+const EMPTY_ROLES: string[] = [];
+
+const WEEK_RANGE_FORMATTER = new Intl.DateTimeFormat("pt-BR", {
+  day: "2-digit",
+  month: "short",
+});
+
+const HOUR_FORMATTER = new Intl.DateTimeFormat("pt-BR", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+const LONG_DATE_FORMATTER = new Intl.DateTimeFormat("pt-BR", {
+  day: "2-digit",
+  month: "long",
+  year: "numeric",
+});
+
+const MONTH_FORMATTER = new Intl.DateTimeFormat("pt-BR", {
+  month: "long",
+  year: "numeric",
+});
 
 function startOfWeek(date: Date) {
   const clone = new Date(date);
@@ -71,22 +94,14 @@ function formatWeekRange(date: Date) {
   const start = startOfWeek(date);
   const end = new Date(start);
   end.setDate(start.getDate() + 6);
-  const formatter = new Intl.DateTimeFormat("pt-BR", {
-    day: "2-digit",
-    month: "short",
-  });
-  return `${formatter.format(start)} - ${formatter.format(end)}`;
+  return `${WEEK_RANGE_FORMATTER.format(start)} - ${WEEK_RANGE_FORMATTER.format(end)}`;
 }
 
 function formatHour(dateString: string) {
   try {
     const date = new Date(dateString);
     if (Number.isNaN(date.getTime())) return "--:--";
-    return new Intl.DateTimeFormat("pt-BR", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).format(date);
+    return HOUR_FORMATTER.format(date);
   } catch {
     return "--:--";
   }
@@ -96,21 +111,14 @@ function formatDateLong(dateString: string) {
   try {
     const date = new Date(dateString);
     if (Number.isNaN(date.getTime())) return "-";
-    return new Intl.DateTimeFormat("pt-BR", {
-      day: "2-digit",
-      month: "long",
-      year: "numeric",
-    }).format(date);
+    return LONG_DATE_FORMATTER.format(date);
   } catch {
     return "-";
   }
 }
 
 function formatMonth(date: Date) {
-  return new Intl.DateTimeFormat("pt-BR", {
-    month: "long",
-    year: "numeric",
-  }).format(date);
+  return MONTH_FORMATTER.format(date);
 }
 
 function normalizeStatus(
@@ -209,6 +217,57 @@ function getClassTypeColor(type?: string) {
   }
 }
 
+const WeekEventCard = memo(function WeekEventCard({
+  event,
+  onSelect,
+}: {
+  event: PersonalScheduleEvent;
+  onSelect: (event: PersonalScheduleEvent) => void;
+}) {
+  const colors = getStatusColors(event.status);
+  const classTypeColor = getClassTypeColor(event.tipoAula);
+
+  return (
+    <TouchableOpacity
+      style={[
+        styles.eventCard,
+        {
+          backgroundColor: colors.background,
+          borderLeftColor: colors.border,
+        },
+      ]}
+      onPress={() => onSelect(event)}
+      activeOpacity={0.8}
+    >
+      <View style={styles.eventCardHeader}>
+        <View style={styles.studentWrap}>
+          <User size={14} color="#1F2937" style={{ marginTop: 2 }} />
+          <Text style={styles.studentName} numberOfLines={1}>
+            {event.nome || "Aluno"}
+          </Text>
+        </View>
+        <View style={[styles.typeBadge, { backgroundColor: classTypeColor.bg }]}>
+          <Text style={styles.typeBadgeText}>{event.tipoAula}</Text>
+        </View>
+      </View>
+
+      <View style={styles.eventCardFooter}>
+        <View style={styles.timeWrap}>
+          <Clock3 size={13} color="#475467" />
+          <Text style={styles.eventHour}>
+            {formatHour(event.dataInicio)} - {formatHour(event.dataFim)}
+          </Text>
+        </View>
+        <View style={[styles.statusBadge, { backgroundColor: colors.badgeBg }]}>
+          <Text style={[styles.statusBadgeText, { color: colors.badgeText }]}>
+            {getStatusLabel(event.status)}
+          </Text>
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+});
+
 export default function PersonalWeeklyScheduleScreen() {
   const router = useRouter();
   const { roles } = useAuth();
@@ -222,6 +281,15 @@ export default function PersonalWeeklyScheduleScreen() {
   const [confirmDeclineId, setConfirmDeclineId] = useState<number | null>(null);
   const [rescheduleData, setRescheduleData] = useState<any>(null);
   const [rescheduleId, setRescheduleId] = useState<number | null>(null);
+  const isFetchingRescheduleRef = useRef(false);
+
+  const invalidateWeeklyAndOverview = useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.personalWeeklySchedulePrefix }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.overview }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.personalRequestsPrefix }),
+    ]);
+  }, [queryClient]);
 
   async function handleApprove(id: number) {
     try {
@@ -231,9 +299,7 @@ export default function PersonalWeeklyScheduleScreen() {
         title: "Agendamento Aprovado",
         content: "O agendamento foi aprovado com sucesso.",
       });
-      await refetch();
-      void queryClient.invalidateQueries({ queryKey: ["personalWeeklySchedule"] });
-      void queryClient.invalidateQueries({ queryKey: ["overview"] });
+      await invalidateWeeklyAndOverview();
     } catch (err: any) {
       setErrorInfo({
         title: "Erro ao aceitar",
@@ -256,9 +322,7 @@ export default function PersonalWeeklyScheduleScreen() {
         title: "Agendamento Recusado",
         content: "O agendamento foi recusado com sucesso.",
       });
-      await refetch();
-      void queryClient.invalidateQueries({ queryKey: ["personalWeeklySchedule"] });
-      void queryClient.invalidateQueries({ queryKey: ["overview"] });
+      await invalidateWeeklyAndOverview();
     } catch (err: any) {
       setConfirmDeclineId(null);
       setErrorInfo({
@@ -269,16 +333,24 @@ export default function PersonalWeeklyScheduleScreen() {
   }
 
   async function handleOpenReschedule(id: number) {
+    if (isFetchingRescheduleRef.current) return;
+    isFetchingRescheduleRef.current = true;
     try {
       setSelectedEvent(null);
+      const res = await queryClient.fetchQuery({
+        queryKey: queryKeys.appointmentDetails(id),
+        queryFn: () => findAppointmentById(id),
+        staleTime: 30_000,
+      });
       setRescheduleId(id);
-      const res = await findAppointmentById(id);
       setRescheduleData(res.data);
     } catch (err: any) {
       setErrorInfo({
         title: "Erro ao carregar dados",
         content: err?.response?.data?.message || "Não foi possível carregar os dados para reagendamento.",
       });
+    } finally {
+      isFetchingRescheduleRef.current = false;
     }
   }
 
@@ -289,10 +361,10 @@ export default function PersonalWeeklyScheduleScreen() {
       title: "Reagendado com sucesso",
       content: "Horário reagendado com sucesso.",
     });
-    await refetch();
-    void queryClient.invalidateQueries({ queryKey: ["personalWeeklySchedule"] });
-    void queryClient.invalidateQueries({ queryKey: ["overview"] });
+    await invalidateWeeklyAndOverview();
   }
+
+  const todayKey = useMemo(() => format(new Date(), "yyyy-MM-dd"), []);
 
   const isCurrentWeek = useMemo(() => {
     const currentStart = startOfWeek(new Date());
@@ -316,17 +388,22 @@ export default function PersonalWeeklyScheduleScreen() {
     return Array.from({ length: 7 }, (_, index) => {
       const date = new Date(weekStart);
       date.setDate(weekStart.getDate() + index);
-      return date;
+      const key = format(date, "yyyy-MM-dd");
+      const labelIndex = date.getDay() === 0 ? 6 : date.getDay() - 1;
+      return { date, key, labelIndex };
     });
   }, [weekStart]);
 
+  const monthTitle = useMemo(() => formatMonth(weekStart), [weekStart]);
+  const weekRangeLabel = useMemo(() => formatWeekRange(weekStart), [weekStart]);
+
   const {
-    data: events = [],
+    data: events = EMPTY_EVENTS,
     isLoading,
     isFetching,
     refetch,
   } = useQuery({
-    queryKey: ["personalWeeklySchedule", weekRange.startStr, weekRange.endStr],
+    queryKey: queryKeys.personalWeeklySchedule(weekRange.startStr, weekRange.endStr),
     queryFn: async () => {
       const res = await findPersonalRequests(
         0,
@@ -345,7 +422,7 @@ export default function PersonalWeeklyScheduleScreen() {
 
   const eventsByDay = useMemo(() => {
     const map = new Map<string, PersonalScheduleEvent[]>();
-    weekDates.forEach((date) => map.set(format(date, "yyyy-MM-dd"), []));
+    weekDates.forEach(({ key }) => map.set(key, []));
 
     events.forEach((event) => {
       if (!event.dataInicio) return;
@@ -355,7 +432,6 @@ export default function PersonalWeeklyScheduleScreen() {
       map.set(key, list);
     });
 
-    // Ordena os eventos por horário dentro de cada dia
     map.forEach((list) => {
       list.sort(
         (a, b) =>
@@ -367,18 +443,17 @@ export default function PersonalWeeklyScheduleScreen() {
   }, [weekDates, events]);
 
   const stats = useMemo(() => {
-    const approved = events.filter(
-      (e) => normalizeStatus(e.status) === "approved",
-    ).length;
-    const pending = events.filter(
-      (e) => normalizeStatus(e.status) === "pending",
-    ).length;
-    const completed = events.filter(
-      (e) => normalizeStatus(e.status) === "completed",
-    ).length;
-    const cancelled = events.filter(
-      (e) => normalizeStatus(e.status) === "cancelled",
-    ).length;
+    let approved = 0;
+    let pending = 0;
+    let completed = 0;
+    let cancelled = 0;
+    for (const e of events) {
+      const s = normalizeStatus(e.status);
+      if (s === "approved") approved++;
+      else if (s === "pending") pending++;
+      else if (s === "completed") completed++;
+      else if (s === "cancelled") cancelled++;
+    }
     return { approved, pending, completed, cancelled, total: events.length };
   }, [events]);
 
@@ -480,10 +555,12 @@ export default function PersonalWeeklyScheduleScreen() {
         </TouchableOpacity>
       </ScreenHeader>
 
-      <NotificationCenterModal
-        visible={notificationModalVisible}
-        onClose={() => setNotificationModalVisible(false)}
-      />
+      {notificationModalVisible && (
+        <NotificationCenterModal
+          visible={notificationModalVisible}
+          onClose={() => setNotificationModalVisible(false)}
+        />
+      )}
 
       <View style={styles.screenContent}>
         <ScrollView
@@ -513,7 +590,7 @@ export default function PersonalWeeklyScheduleScreen() {
 
               <View style={styles.monthTitleWrap}>
                 <CalendarDays size={18} color="#1C6AAB" />
-                <Text style={styles.monthTitle}>{formatMonth(weekStart)}</Text>
+                <Text style={styles.monthTitle}>{monthTitle}</Text>
               </View>
 
               <TouchableOpacity
@@ -525,7 +602,7 @@ export default function PersonalWeeklyScheduleScreen() {
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.weekRange}>{formatWeekRange(weekStart)}</Text>
+            <Text style={styles.weekRange}>{weekRangeLabel}</Text>
 
             {/* Loading do conteúdo semanal */}
             {isLoading ? (
@@ -537,12 +614,9 @@ export default function PersonalWeeklyScheduleScreen() {
               </View>
             ) : (
               <View style={styles.weekGrid}>
-                {weekDates.map((date) => {
-                  const key = format(date, "yyyy-MM-dd");
-                  const dayEvents = eventsByDay.get(key) ?? [];
-                  const labelIndex =
-                    date.getDay() === 0 ? 6 : date.getDay() - 1;
-                  const isToday = format(new Date(), "yyyy-MM-dd") === key;
+                {weekDates.map(({ date, key, labelIndex }) => {
+                  const dayEvents = eventsByDay.get(key) ?? EMPTY_EVENTS;
+                  const isToday = todayKey === key;
 
                   return (
                     <View
@@ -581,78 +655,13 @@ export default function PersonalWeeklyScheduleScreen() {
                           </Text>
                         </View>
                       ) : (
-                        dayEvents.map((event) => {
-                          const colors = getStatusColors(event.status);
-                          const classTypeColor = getClassTypeColor(
-                            event.tipoAula,
-                          );
-
-                          return (
-                            <TouchableOpacity
-                              key={event.agendamentoId}
-                              style={[
-                                styles.eventCard,
-                                {
-                                  backgroundColor: colors.background,
-                                  borderLeftColor: colors.border,
-                                },
-                              ]}
-                              onPress={() => setSelectedEvent(event)}
-                              activeOpacity={0.8}
-                            >
-                              <View style={styles.eventCardHeader}>
-                                <View style={styles.studentWrap}>
-                                  <User
-                                    size={14}
-                                    color="#1F2937"
-                                    style={{ marginTop: 2 }}
-                                  />
-                                  <Text
-                                    style={styles.studentName}
-                                    numberOfLines={1}
-                                  >
-                                    {event.nome || "Aluno"}
-                                  </Text>
-                                </View>
-                                <View
-                                  style={[
-                                    styles.typeBadge,
-                                    { backgroundColor: classTypeColor.bg },
-                                  ]}
-                                >
-                                  <Text style={styles.typeBadgeText}>
-                                    {event.tipoAula}
-                                  </Text>
-                                </View>
-                              </View>
-
-                              <View style={styles.eventCardFooter}>
-                                <View style={styles.timeWrap}>
-                                  <Clock3 size={13} color="#475467" />
-                                  <Text style={styles.eventHour}>
-                                    {formatHour(event.dataInicio)} -{" "}
-                                    {formatHour(event.dataFim)}
-                                  </Text>
-                                </View>
-                                <View
-                                  style={[
-                                    styles.statusBadge,
-                                    { backgroundColor: colors.badgeBg },
-                                  ]}
-                                >
-                                  <Text
-                                    style={[
-                                      styles.statusBadgeText,
-                                      { color: colors.badgeText },
-                                    ]}
-                                  >
-                                    {getStatusLabel(event.status)}
-                                  </Text>
-                                </View>
-                              </View>
-                            </TouchableOpacity>
-                          );
-                        })
+                        dayEvents.map((event) => (
+                          <WeekEventCard
+                            key={event.agendamentoId}
+                            event={event}
+                            onSelect={setSelectedEvent}
+                          />
+                        ))
                       )}
                     </View>
                   );
@@ -664,207 +673,205 @@ export default function PersonalWeeklyScheduleScreen() {
       </View>
 
       {/* Modal de Detalhes do Agendamento */}
-      <Modal
-        visible={!!selectedEvent}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSelectedEvent(null)}
-      >
-        <Pressable
-          style={styles.modalBackdrop}
-          onPress={() => setSelectedEvent(null)}
-        >
-          <Pressable
-            style={styles.modalContainer}
-            onPress={(e) => e.stopPropagation()}
+      {selectedEvent && (() => {
+        const selectedColors = getStatusColors(selectedEvent.status);
+        return (
+          <Modal
+            visible={true}
+            transparent
+            animationType="fade"
+            onRequestClose={() => setSelectedEvent(null)}
           >
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Detalhes do Agendamento</Text>
-              <TouchableOpacity
-                onPress={() => setSelectedEvent(null)}
-                style={styles.closeButton}
-                activeOpacity={0.7}
+            <Pressable
+              style={styles.modalBackdrop}
+              onPress={() => setSelectedEvent(null)}
+            >
+              <Pressable
+                style={styles.modalContainer}
+                onPress={(e) => e.stopPropagation()}
               >
-                <X size={18} color="#64748B" />
-              </TouchableOpacity>
-            </View>
-
-            {selectedEvent && (
-              <View style={styles.modalBody}>
-                {/* Aluno */}
-                <View style={styles.modalRow}>
-                  <Text style={styles.modalLabel}>Aluno</Text>
-                  <Text style={styles.modalValue}>
-                    {selectedEvent.nome || "Não informado"}
-                  </Text>
+                <View style={styles.modalHeader}>
+                  <Text style={styles.modalTitle}>Detalhes do Agendamento</Text>
+                  <TouchableOpacity
+                    onPress={() => setSelectedEvent(null)}
+                    style={styles.closeButton}
+                    activeOpacity={0.7}
+                  >
+                    <X size={18} color="#64748B" />
+                  </TouchableOpacity>
                 </View>
 
-                {/* Tipo de Aula */}
-                <View style={styles.modalRow}>
-                  <Text style={styles.modalLabel}>Tipo de Aula</Text>
-                  <View
-                    style={[
-                      styles.typeBadge,
-                      {
-                        backgroundColor: getClassTypeColor(
-                          selectedEvent.tipoAula,
-                        ).bg,
-                        alignSelf: "flex-start",
-                      },
-                    ]}
-                  >
-                    <Text style={styles.typeBadgeText}>
-                      {selectedEvent.tipoAula}
+                <View style={styles.modalBody}>
+                  <View style={styles.modalRow}>
+                    <Text style={styles.modalLabel}>Aluno</Text>
+                    <Text style={styles.modalValue}>
+                      {selectedEvent.nome || "Não informado"}
                     </Text>
                   </View>
-                </View>
 
-                {/* Data e Horário */}
-                <View style={styles.modalRow}>
-                  <Text style={styles.modalLabel}>Data</Text>
-                  <Text style={styles.modalValue}>
-                    {formatDateLong(selectedEvent.dataInicio)}
-                  </Text>
-                </View>
-
-                <View style={styles.modalRow}>
-                  <Text style={styles.modalLabel}>Horário</Text>
-                  <Text style={styles.modalValue}>
-                    {formatHour(selectedEvent.dataInicio)} -{" "}
-                    {formatHour(selectedEvent.dataFim)}
-                  </Text>
-                </View>
-
-                {/* Status */}
-                <View style={styles.modalRow}>
-                  <Text style={styles.modalLabel}>Status</Text>
-                  <View
-                    style={[
-                      styles.statusBadge,
-                      {
-                        backgroundColor: getStatusColors(selectedEvent.status)
-                          .badgeBg,
-                        alignSelf: "flex-start",
-                      },
-                    ]}
-                  >
-                    <Text
+                  <View style={styles.modalRow}>
+                    <Text style={styles.modalLabel}>Tipo de Aula</Text>
+                    <View
                       style={[
-                        styles.statusBadgeText,
+                        styles.typeBadge,
                         {
-                          color: getStatusColors(selectedEvent.status)
-                            .badgeText,
+                          backgroundColor: getClassTypeColor(
+                            selectedEvent.tipoAula,
+                          ).bg,
+                          alignSelf: "flex-start",
                         },
                       ]}
                     >
-                      {getStatusLabel(selectedEvent.status)}
+                      <Text style={styles.typeBadgeText}>
+                        {selectedEvent.tipoAula}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.modalRow}>
+                    <Text style={styles.modalLabel}>Data</Text>
+                    <Text style={styles.modalValue}>
+                      {formatDateLong(selectedEvent.dataInicio)}
                     </Text>
                   </View>
+
+                  <View style={styles.modalRow}>
+                    <Text style={styles.modalLabel}>Horário</Text>
+                    <Text style={styles.modalValue}>
+                      {formatHour(selectedEvent.dataInicio)} -{" "}
+                      {formatHour(selectedEvent.dataFim)}
+                    </Text>
+                  </View>
+
+                  <View style={styles.modalRow}>
+                    <Text style={styles.modalLabel}>Status</Text>
+                    <View
+                      style={[
+                        styles.statusBadge,
+                        {
+                          backgroundColor: selectedColors.badgeBg,
+                          alignSelf: "flex-start",
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.statusBadgeText,
+                          { color: selectedColors.badgeText },
+                        ]}
+                      >
+                        {getStatusLabel(selectedEvent.status)}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {selectedEvent.status?.toUpperCase() === "PENDENTE_PERSONAL_APROVACAO" && (
+                    <>
+                      <TouchableOpacity
+                        style={[styles.actionButton, { backgroundColor: "#16A34A" }]}
+                        activeOpacity={0.85}
+                        onPress={() => handleApprove(selectedEvent.agendamentoId)}
+                      >
+                        <Check size={18} color="#FFFFFF" strokeWidth={2.5} />
+                        <Text style={styles.actionButtonText}>Aceitar</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[styles.actionButton, { backgroundColor: "#DC2626" }]}
+                        activeOpacity={0.85}
+                        onPress={() => handleOpenDeclineConfirm(selectedEvent.agendamentoId)}
+                      >
+                        <X size={18} color="#FFFFFF" strokeWidth={2.5} />
+                        <Text style={styles.actionButtonText}>Recusar</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[styles.actionButton, { backgroundColor: "#fff", borderColor: "#19587A", borderWidth: 1 }]}
+                        activeOpacity={0.85}
+                        onPress={() => handleOpenReschedule(selectedEvent.agendamentoId)}
+                      >
+                        <CalendarClock size={18} color="#19587A" strokeWidth={2} />
+                        <Text style={[styles.actionButtonText, { color: "#19587A" }]}>Reagendar</Text>
+                      </TouchableOpacity>
+                    </>
+                  )}
+
+                  {selectedEvent.status?.toUpperCase() === "APROVADO" && (
+                    <>
+                      <TouchableOpacity
+                        style={[styles.actionButton, { backgroundColor: "#2563EB" }]}
+                        activeOpacity={0.85}
+                        onPress={() => handleOpenReschedule(selectedEvent.agendamentoId)}
+                      >
+                        <CalendarClock size={18} color="#FFFFFF" strokeWidth={2} />
+                        <Text style={styles.actionButtonText}>Reagendar</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[styles.actionButton, { backgroundColor: "#DC2626" }]}
+                        activeOpacity={0.85}
+                        onPress={() => handleOpenDeclineConfirm(selectedEvent.agendamentoId)}
+                      >
+                        <X size={18} color="#FFFFFF" strokeWidth={2.5} />
+                        <Text style={styles.actionButtonText}>Recusar</Text>
+                      </TouchableOpacity>
+                    </>
+                  )}
+
+                  <TouchableOpacity
+                    style={[styles.actionButton, { backgroundColor: "#19587A" }]}
+                    activeOpacity={0.85}
+                    onPress={() => {
+                      const targetId = selectedEvent.agendamentoId;
+                      setSelectedEvent(null);
+                      router.push({
+                        pathname: "/(app)/(tabs)/schedule-details",
+                        params: { id: targetId },
+                      });
+                    }}
+                  >
+                    <Info size={18} color="#FFFFFF" />
+                    <Text style={styles.actionButtonText}>Detalhes do agendamento</Text>
+                    <ArrowUpRight size={16} color="#FFFFFF" />
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.closeModalButton}
+                    activeOpacity={0.8}
+                    onPress={() => setSelectedEvent(null)}
+                  >
+                    <Text style={styles.closeModalButtonText}>Fechar</Text>
+                  </TouchableOpacity>
                 </View>
-
-                {/* Ações: Aprovar, Recusar, Reagendar e Detalhes do Agendamento */}
-                {selectedEvent.status?.toUpperCase() === "PENDENTE_PERSONAL_APROVACAO" && (
-                  <>
-                    <TouchableOpacity
-                      style={[styles.actionButton, { backgroundColor: "#16A34A" }]}
-                      activeOpacity={0.85}
-                      onPress={() => handleApprove(selectedEvent.agendamentoId)}
-                    >
-                      <Check size={18} color="#FFFFFF" strokeWidth={2.5} />
-                      <Text style={styles.actionButtonText}>Aceitar</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[styles.actionButton, { backgroundColor: "#DC2626" }]}
-                      activeOpacity={0.85}
-                      onPress={() => handleOpenDeclineConfirm(selectedEvent.agendamentoId)}
-                    >
-                      <X size={18} color="#FFFFFF" strokeWidth={2.5} />
-                      <Text style={styles.actionButtonText}>Recusar</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[styles.actionButton, { backgroundColor: "#fff", borderColor: "#19587A", borderWidth: 1 }]}
-                      activeOpacity={0.85}
-                      onPress={() => handleOpenReschedule(selectedEvent.agendamentoId)}
-                    >
-                      <CalendarClock size={18} color="#19587A" strokeWidth={2} />
-                      <Text style={[styles.actionButtonText, { color: "#19587A" }]}>Reagendar</Text>
-                    </TouchableOpacity>
-                  </>
-                )}
-
-                {selectedEvent.status?.toUpperCase() === "APROVADO" && (
-                  <>
-                    <TouchableOpacity
-                      style={[styles.actionButton, { backgroundColor: "#2563EB" }]}
-                      activeOpacity={0.85}
-                      onPress={() => handleOpenReschedule(selectedEvent.agendamentoId)}
-                    >
-                      <CalendarClock size={18} color="#FFFFFF" strokeWidth={2} />
-                      <Text style={styles.actionButtonText}>Reagendar</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[styles.actionButton, { backgroundColor: "#DC2626" }]}
-                      activeOpacity={0.85}
-                      onPress={() => handleOpenDeclineConfirm(selectedEvent.agendamentoId)}
-                    >
-                      <X size={18} color="#FFFFFF" strokeWidth={2.5} />
-                      <Text style={styles.actionButtonText}>Recusar</Text>
-                    </TouchableOpacity>
-                  </>
-                )}
-
-                <TouchableOpacity
-                  style={[styles.actionButton, { backgroundColor: "#19587A" }]}
-                  activeOpacity={0.85}
-                  onPress={() => {
-                    const targetId = selectedEvent.agendamentoId;
-                    setSelectedEvent(null);
-                    router.push({
-                      pathname: "/(app)/(tabs)/schedule-details",
-                      params: { id: targetId },
-                    });
-                  }}
-                >
-                  <Info size={18} color="#FFFFFF" />
-                  <Text style={styles.actionButtonText}>Detalhes do agendamento</Text>
-                  <ArrowUpRight size={16} color="#FFFFFF" />
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.closeModalButton}
-                  activeOpacity={0.8}
-                  onPress={() => setSelectedEvent(null)}
-                >
-                  <Text style={styles.closeModalButtonText}>Fechar</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </Pressable>
-        </Pressable>
-      </Modal>
+              </Pressable>
+            </Pressable>
+          </Modal>
+        );
+      })()}
 
       {/* Modal de Agendamento Experimental */}
-      <NewExperimentalEvent
-        visible={experimentalModalVisible}
-        onClose={() => setExperimentalModalVisible(false)}
-        onSuccess={() => {
-          setExperimentalModalVisible(false);
-          void queryClient.invalidateQueries({ queryKey: ["personalWeeklySchedule"] });
-        }}
-      />
+      {experimentalModalVisible && (
+        <NewExperimentalEvent
+          visible={experimentalModalVisible}
+          onClose={() => setExperimentalModalVisible(false)}
+          onSuccess={() => {
+            setExperimentalModalVisible(false);
+            void queryClient.invalidateQueries({ queryKey: queryKeys.personalWeeklySchedulePrefix });
+          }}
+        />
+      )}
 
-      <ConfirmModal
-        visible={confirmDeclineId !== null}
-        title="Recusar agendamento"
-        content="Tem certeza que deseja recusar este agendamento?"
-        confirmText="Sim, recusar"
-        isDestructive={true}
-        onConfirm={handleConfirmDecline}
-        onClose={() => setConfirmDeclineId(null)}
-      />
+      {confirmDeclineId !== null && (
+        <ConfirmModal
+          visible={true}
+          title="Recusar agendamento"
+          content="Tem certeza que deseja recusar este agendamento?"
+          confirmText="Sim, recusar"
+          isDestructive={true}
+          onConfirm={handleConfirmDecline}
+          onClose={() => setConfirmDeclineId(null)}
+        />
+      )}
 
       {rescheduleId !== null && rescheduleData && (
         <NewEvent
@@ -881,23 +888,27 @@ export default function PersonalWeeklyScheduleScreen() {
           goToNextStep={false}
           openModalExtern={handleSuccessReschedule}
           errorModal={(t, m) => setErrorInfo({ title: t, content: m })}
-          typeUser={roles || []}
+          typeUser={roles ?? EMPTY_ROLES}
         />
       )}
 
-      <SuccessModal
-        visible={!!successInfo}
-        title={successInfo?.title}
-        content={successInfo?.content}
-        onClose={() => setSuccessInfo(null)}
-      />
+      {successInfo && (
+        <SuccessModal
+          visible={true}
+          title={successInfo.title}
+          content={successInfo.content}
+          onClose={() => setSuccessInfo(null)}
+        />
+      )}
 
-      <ErrorModal
-        visible={!!errorInfo}
-        title={errorInfo?.title}
-        content={errorInfo?.content}
-        onClose={() => setErrorInfo(null)}
-      />
+      {errorInfo && (
+        <ErrorModal
+          visible={true}
+          title={errorInfo.title}
+          content={errorInfo.content}
+          onClose={() => setErrorInfo(null)}
+        />
+      )}
     </View>
   );
 }

@@ -1,6 +1,6 @@
 import React from "react";
-import { Text, View } from "react-native";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react-native";
 import ScheduleScreen from "../schedule";
 import { findUserAppointments, appointmentAtCalendar, getPersonalList, disabledPersonalDays } from "../../../../src/constants/schedule";
 import { useNotifications } from "../../../../src/contexts/NotificationContext";
@@ -12,7 +12,6 @@ jest.mock("../../../../src/constants/schedule", () => ({
 jest.mock("../../../../src/constants/personal", () => ({ getPersonalHours: jest.fn() }));
 jest.mock("../../../../src/contexts/NotificationContext", () => ({ useNotifications: jest.fn() }));
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn() }) }));
-jest.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({ invalidateQueries: jest.fn() }) }));
 jest.mock("react-native-safe-area-context", () => ({ SafeAreaView: ({ children }) => { const { View } = require("react-native"); return <View>{children}</View>; } }));
 jest.mock("lucide-react-native", () => { const React = require("react"); return new Proxy({}, { get: () => () => { const { View } = require("react-native"); return React.createElement(View); } }); });
 jest.mock("react-native-qrcode-svg", () => () => null);
@@ -25,7 +24,16 @@ jest.mock("../../../../src/components/modals/NotificationCenterModal", () => () 
 jest.mock("../../../../src/components/modals/QRCodeDisplayModal", () => () => null);
 jest.mock("../../../../src/components/modals/PopupModal", () => () => null);
 
-const renderScreen = () => render(<ScheduleScreen />);
+const renderScreen = () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <ScheduleScreen />
+    </QueryClientProvider>
+  );
+};
 describe("ScheduleScreen", () => {
   beforeEach(async () => {
     jest.clearAllMocks();

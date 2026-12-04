@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
+import { devError, devWarn } from '../utils/logger';
 
 export type BiometricType = 'facial' | 'fingerprint' | 'biometrics' | null;
 
@@ -10,10 +11,87 @@ export interface BiometricCredentials {
   name?: string;
 }
 
+export interface BiometricsStatusSnapshot {
+  isSupported: boolean;
+  isEnrolled: boolean;
+  biometricType: BiometricType;
+  isEnabled: boolean;
+  savedEmail: string | null;
+  savedName: string | null;
+}
+
 const BIOMETRIC_ENABLED_KEY = 'csf_biometric_enabled';
 const BIOMETRIC_EMAIL_KEY = 'csf_biometric_email';
 const BIOMETRIC_PASSWORD_KEY = 'csf_biometric_password';
 const BIOMETRIC_NAME_KEY = 'csf_biometric_name';
+
+function resolveBiometricType(types: LocalAuthentication.AuthenticationType[]): BiometricType {
+  if (types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION)) {
+    return 'facial';
+  }
+  if (types.includes(LocalAuthentication.AuthenticationType.FINGERPRINT)) {
+    return 'fingerprint';
+  }
+  if (types.includes(LocalAuthentication.AuthenticationType.IRIS)) {
+    return 'facial';
+  }
+  if (types.length > 0) {
+    return 'biometrics';
+  }
+  return null;
+}
+
+/**
+ * Fetches the full biometrics status in 2 parallel native IPC batches instead
+ * of 15 sequential calls on app startup.
+ */
+export async function getBiometricsStatusSnapshot(): Promise<BiometricsStatusSnapshot> {
+  const empty: BiometricsStatusSnapshot = {
+    isSupported: false,
+    isEnrolled: false,
+    biometricType: null,
+    isEnabled: false,
+    savedEmail: null,
+    savedName: null,
+  };
+
+  if (Platform.OS === 'web') return empty;
+
+  try {
+    const [isSecureStoreAvailable, hasHardware] = await Promise.all([
+      SecureStore.isAvailableAsync(),
+      LocalAuthentication.hasHardwareAsync(),
+    ]);
+
+    if (!isSecureStoreAvailable || !hasHardware) {
+      return empty;
+    }
+
+    const [isEnrolled, authTypes, isEnabledRaw, email, password, name] = await Promise.all([
+      LocalAuthentication.isEnrolledAsync(),
+      LocalAuthentication.supportedAuthenticationTypesAsync(),
+      SecureStore.getItemAsync(BIOMETRIC_ENABLED_KEY),
+      SecureStore.getItemAsync(BIOMETRIC_EMAIL_KEY),
+      SecureStore.getItemAsync(BIOMETRIC_PASSWORD_KEY),
+      SecureStore.getItemAsync(BIOMETRIC_NAME_KEY),
+    ]);
+
+    const biometricType = isEnrolled ? resolveBiometricType(authTypes) : null;
+    const hasSaved = isEnrolled && isEnabledRaw === 'true' && Boolean(email && password);
+
+    return {
+      isSupported: true,
+      isEnrolled,
+      biometricType,
+      isEnabled: hasSaved,
+      savedEmail: hasSaved ? email : null,
+      savedName: hasSaved ? name : null,
+    };
+  } catch (error) {
+    devWarn('[BiometricsService] Erro ao obter status biométrico:', error);
+    return empty;
+  }
+}
 
 /**
  * Verifica se o dispositivo possui hardware biométrico e suporte ao SecureStore.
@@ -21,13 +99,13 @@ const BIOMETRIC_NAME_KEY = 'csf_biometric_name';
 export async function isBiometricsSupported(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
   try {
-    const isSecureStoreAvailable = await SecureStore.isAvailableAsync();
-    if (!isSecureStoreAvailable) return false;
-
-    const hasHardware = await LocalAuthentication.hasHardwareAsync();
-    return hasHardware;
+    const [isSecureStoreAvailable, hasHardware] = await Promise.all([
+      SecureStore.isAvailableAsync(),
+      LocalAuthentication.hasHardwareAsync(),
+    ]);
+    return isSecureStoreAvailable && hasHardware;
   } catch (error) {
-    console.warn('[BiometricsService] Erro ao verificar suporte de hardware:', error);
+    devWarn('[BiometricsService] Erro ao verificar suporte de hardware:', error);
     return false;
   }
 }
@@ -43,7 +121,7 @@ export async function isBiometricsEnrolled(): Promise<boolean> {
 
     return await LocalAuthentication.isEnrolledAsync();
   } catch (error) {
-    console.warn('[BiometricsService] Erro ao verificar cadastro biométrico:', error);
+    devWarn('[BiometricsService] Erro ao verificar cadastro biométrico:', error);
     return false;
   }
 }
@@ -58,21 +136,9 @@ export async function getBiometricType(): Promise<BiometricType> {
     if (!supported) return null;
 
     const types = await LocalAuthentication.supportedAuthenticationTypesAsync();
-    if (types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION)) {
-      return 'facial';
-    }
-    if (types.includes(LocalAuthentication.AuthenticationType.FINGERPRINT)) {
-      return 'fingerprint';
-    }
-    if (types.includes(LocalAuthentication.AuthenticationType.IRIS)) {
-      return 'facial';
-    }
-    if (types.length > 0) {
-      return 'biometrics';
-    }
-    return null;
+    return resolveBiometricType(types);
   } catch (error) {
-    console.warn('[BiometricsService] Erro ao identificar tipo biométrico:', error);
+    devWarn('[BiometricsService] Erro ao identificar tipo biométrico:', error);
     return null;
   }
 }
@@ -95,7 +161,7 @@ export async function authenticateWithBiometrics(promptMessage?: string): Promis
 
     return result.success;
   } catch (error) {
-    console.warn('[BiometricsService] Falha na autenticação biométrica:', error);
+    devWarn('[BiometricsService] Falha na autenticação biométrica:', error);
     return false;
   }
 }
@@ -106,16 +172,16 @@ export async function authenticateWithBiometrics(promptMessage?: string): Promis
 export async function saveBiometricCredentials(credentials: BiometricCredentials): Promise<void> {
   if (Platform.OS === 'web') return;
   try {
-    await SecureStore.setItemAsync(BIOMETRIC_ENABLED_KEY, 'true');
-    await SecureStore.setItemAsync(BIOMETRIC_EMAIL_KEY, credentials.email.trim());
-    await SecureStore.setItemAsync(BIOMETRIC_PASSWORD_KEY, credentials.password);
-    if (credentials.name) {
-      await SecureStore.setItemAsync(BIOMETRIC_NAME_KEY, credentials.name.trim());
-    } else {
-      await SecureStore.deleteItemAsync(BIOMETRIC_NAME_KEY).catch(() => {});
-    }
+    await Promise.all([
+      SecureStore.setItemAsync(BIOMETRIC_ENABLED_KEY, 'true'),
+      SecureStore.setItemAsync(BIOMETRIC_EMAIL_KEY, credentials.email.trim()),
+      SecureStore.setItemAsync(BIOMETRIC_PASSWORD_KEY, credentials.password),
+      credentials.name
+        ? SecureStore.setItemAsync(BIOMETRIC_NAME_KEY, credentials.name.trim())
+        : SecureStore.deleteItemAsync(BIOMETRIC_NAME_KEY).catch(() => {}),
+    ]);
   } catch (error) {
-    console.error('[BiometricsService] Erro ao salvar credenciais biométricas:', error);
+    devError('[BiometricsService] Erro ao salvar credenciais biométricas:', error);
     throw error;
   }
 }
@@ -126,15 +192,14 @@ export async function saveBiometricCredentials(credentials: BiometricCredentials
 export async function getBiometricCredentials(): Promise<BiometricCredentials | null> {
   if (Platform.OS === 'web') return null;
   try {
-    const isEnabled = await SecureStore.getItemAsync(BIOMETRIC_ENABLED_KEY);
-    if (isEnabled !== 'true') return null;
+    const [isEnabled, email, password, name] = await Promise.all([
+      SecureStore.getItemAsync(BIOMETRIC_ENABLED_KEY),
+      SecureStore.getItemAsync(BIOMETRIC_EMAIL_KEY),
+      SecureStore.getItemAsync(BIOMETRIC_PASSWORD_KEY),
+      SecureStore.getItemAsync(BIOMETRIC_NAME_KEY),
+    ]);
 
-    const email = await SecureStore.getItemAsync(BIOMETRIC_EMAIL_KEY);
-    const password = await SecureStore.getItemAsync(BIOMETRIC_PASSWORD_KEY);
-
-    if (!email || !password) return null;
-
-    const name = await SecureStore.getItemAsync(BIOMETRIC_NAME_KEY);
+    if (isEnabled !== 'true' || !email || !password) return null;
 
     return {
       email,
@@ -142,7 +207,7 @@ export async function getBiometricCredentials(): Promise<BiometricCredentials | 
       name: name || undefined,
     };
   } catch (error) {
-    console.warn('[BiometricsService] Erro ao ler credenciais biométricas:', error);
+    devWarn('[BiometricsService] Erro ao ler credenciais biométricas:', error);
     return null;
   }
 }
@@ -153,15 +218,15 @@ export async function getBiometricCredentials(): Promise<BiometricCredentials | 
 export async function hasSavedBiometrics(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
   try {
-    const isEnabled = await SecureStore.getItemAsync(BIOMETRIC_ENABLED_KEY);
-    if (isEnabled !== 'true') return false;
+    const [isEnabled, email, password] = await Promise.all([
+      SecureStore.getItemAsync(BIOMETRIC_ENABLED_KEY),
+      SecureStore.getItemAsync(BIOMETRIC_EMAIL_KEY),
+      SecureStore.getItemAsync(BIOMETRIC_PASSWORD_KEY),
+    ]);
 
-    const email = await SecureStore.getItemAsync(BIOMETRIC_EMAIL_KEY);
-    const password = await SecureStore.getItemAsync(BIOMETRIC_PASSWORD_KEY);
-
-    return Boolean(email && password);
+    return isEnabled === 'true' && Boolean(email && password);
   } catch (error) {
-    console.warn('[BiometricsService] Erro ao checar credenciais salvas:', error);
+    devWarn('[BiometricsService] Erro ao checar credenciais salvas:', error);
     return false;
   }
 }
@@ -172,9 +237,12 @@ export async function hasSavedBiometrics(): Promise<boolean> {
 export async function getSavedBiometricEmail(): Promise<string | null> {
   if (Platform.OS === 'web') return null;
   try {
-    const isEnabled = await SecureStore.getItemAsync(BIOMETRIC_ENABLED_KEY);
+    const [isEnabled, email] = await Promise.all([
+      SecureStore.getItemAsync(BIOMETRIC_ENABLED_KEY),
+      SecureStore.getItemAsync(BIOMETRIC_EMAIL_KEY),
+    ]);
     if (isEnabled !== 'true') return null;
-    return await SecureStore.getItemAsync(BIOMETRIC_EMAIL_KEY);
+    return email;
   } catch {
     return null;
   }
@@ -186,9 +254,12 @@ export async function getSavedBiometricEmail(): Promise<string | null> {
 export async function getSavedBiometricName(): Promise<string | null> {
   if (Platform.OS === 'web') return null;
   try {
-    const isEnabled = await SecureStore.getItemAsync(BIOMETRIC_ENABLED_KEY);
+    const [isEnabled, name] = await Promise.all([
+      SecureStore.getItemAsync(BIOMETRIC_ENABLED_KEY),
+      SecureStore.getItemAsync(BIOMETRIC_NAME_KEY),
+    ]);
     if (isEnabled !== 'true') return null;
-    return await SecureStore.getItemAsync(BIOMETRIC_NAME_KEY);
+    return name;
   } catch {
     return null;
   }
@@ -206,7 +277,7 @@ export async function updateSavedBiometricPassword(newPassword: string): Promise
     await SecureStore.setItemAsync(BIOMETRIC_PASSWORD_KEY, newPassword);
     return true;
   } catch (error) {
-    console.warn('[BiometricsService] Erro ao atualizar senha biométrica:', error);
+    devWarn('[BiometricsService] Erro ao atualizar senha biométrica:', error);
     return false;
   }
 }
@@ -217,11 +288,13 @@ export async function updateSavedBiometricPassword(newPassword: string): Promise
 export async function clearBiometricCredentials(): Promise<void> {
   if (Platform.OS === 'web') return;
   try {
-    await SecureStore.deleteItemAsync(BIOMETRIC_ENABLED_KEY).catch(() => {});
-    await SecureStore.deleteItemAsync(BIOMETRIC_EMAIL_KEY).catch(() => {});
-    await SecureStore.deleteItemAsync(BIOMETRIC_PASSWORD_KEY).catch(() => {});
-    await SecureStore.deleteItemAsync(BIOMETRIC_NAME_KEY).catch(() => {});
+    await Promise.all([
+      SecureStore.deleteItemAsync(BIOMETRIC_ENABLED_KEY).catch(() => {}),
+      SecureStore.deleteItemAsync(BIOMETRIC_EMAIL_KEY).catch(() => {}),
+      SecureStore.deleteItemAsync(BIOMETRIC_PASSWORD_KEY).catch(() => {}),
+      SecureStore.deleteItemAsync(BIOMETRIC_NAME_KEY).catch(() => {}),
+    ]);
   } catch (error) {
-    console.warn('[BiometricsService] Erro ao limpar credenciais biométricas:', error);
+    devWarn('[BiometricsService] Erro ao limpar credenciais biométricas:', error);
   }
 }

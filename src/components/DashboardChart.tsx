@@ -1,4 +1,4 @@
-import { useState } from "react";
+import React, { memo, useMemo, useState } from "react";
 import { View, Text, StyleSheet, useWindowDimensions } from "react-native";
 import Svg, { Circle, Line, Path, Rect, Text as SvgText } from "react-native-svg";
 import { DashboardSeriesPoint } from "src/models/dashboard";
@@ -30,37 +30,47 @@ function EmptyChart({ title }: { title: string }) {
   );
 }
 
-export default function DashboardChart({ title, data, type, color = "#0f172a" }: ChartProps) {
+const DashboardChart = memo(function DashboardChart({ title, data, type, color = "#0f172a" }: ChartProps) {
   const { width: screenWidth } = useWindowDimensions();
   const [cardWidth, setCardWidth] = useState(0);
   const fallbackWidth = Math.min(Math.max(screenWidth - 64, 1), 688);
   const width = Math.max((cardWidth || fallbackWidth) - 32, 1);
   const height = 230;
-  const plotWidth = Math.max(width - 54, 1);
   const plotHeight = 150;
   const left = 42;
   const top = 26;
-  const dataMaxValue = Math.max(...data.map((point) => point.value), 1);
-  const tickStep = getNiceTickStep(dataMaxValue);
-  const tickCount = Math.ceil(dataMaxValue / tickStep);
-  const maxValue = tickCount * tickStep;
-  const lineInset = Math.min(28, plotWidth / 4);
-  const linePlotWidth = Math.max(plotWidth - lineInset * 2, 1);
-  const step = data.length > 1 ? linePlotWidth / (data.length - 1) : linePlotWidth;
-  const barStep = plotWidth / Math.max(data.length, 1);
-  const barWidth = Math.max(1, Math.min(32, barStep * 0.62));
-  const points = data.map((point, index) => ({
-    ...point,
-    x: data.length > 1 ? left + lineInset + index * step : left + lineInset + linePlotWidth / 2,
-    y: top + plotHeight - (point.value / maxValue) * plotHeight,
-  }));
-  const linePath = points.map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ");
-  const labels = points
-    .map((point, index) => ({ point, index }))
-    .filter(({ index }) => data.length <= 7 || index % 2 === 0);
-  const yTicks = Array.from({ length: tickCount + 1 }, (_, index) => index / tickCount);
 
-  if (data.length === 0) return <EmptyChart title={title} />;
+  const geometry = useMemo(() => {
+    if (data.length === 0) return null;
+    const plotWidth = Math.max(width - 54, 1);
+    let dataMaxValue = 1;
+    for (const point of data) {
+      if (point.value > dataMaxValue) dataMaxValue = point.value;
+    }
+    const tickStep = getNiceTickStep(dataMaxValue);
+    const tickCount = Math.ceil(dataMaxValue / tickStep);
+    const maxValue = tickCount * tickStep;
+    const lineInset = Math.min(28, plotWidth / 4);
+    const linePlotWidth = Math.max(plotWidth - lineInset * 2, 1);
+    const step = data.length > 1 ? linePlotWidth / (data.length - 1) : linePlotWidth;
+    const barStep = plotWidth / Math.max(data.length, 1);
+    const barWidth = Math.max(1, Math.min(32, barStep * 0.62));
+    const points = data.map((point, index) => ({
+      ...point,
+      x: data.length > 1 ? left + lineInset + index * step : left + lineInset + linePlotWidth / 2,
+      y: top + plotHeight - (point.value / maxValue) * plotHeight,
+    }));
+    const linePath = points.map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ");
+    const labels = points
+      .map((point, index) => ({ point, index }))
+      .filter(({ index }) => data.length <= 7 || index % 2 === 0);
+    const yTicks = Array.from({ length: tickCount + 1 }, (_, index) => index / tickCount);
+
+    return { maxValue, barStep, barWidth, points, linePath, labels, yTicks };
+  }, [data, width]);
+
+  if (!geometry) return <EmptyChart title={title} />;
+  const { maxValue, barStep, barWidth, points, linePath, labels, yTicks } = geometry;
 
   return (
     <View
@@ -125,7 +135,9 @@ export default function DashboardChart({ title, data, type, color = "#0f172a" }:
       <Text style={styles.axisLabel}>Meses</Text>
     </View>
   );
-}
+});
+
+export default DashboardChart;
 
 const styles = StyleSheet.create({
     emptyChart: {

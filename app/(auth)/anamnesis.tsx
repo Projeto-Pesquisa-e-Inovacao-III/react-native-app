@@ -10,7 +10,9 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { queryKeys } from '../../src/constants/queryKeys';
+import { devError } from '../../src/utils/logger';
 import {
   Ruler,
   Weight,
@@ -213,8 +215,11 @@ export default function AnamnesisScreen() {
     try {
       await createAnamnesis(payload);
 
-      await refreshAuth();
-      await queryClient.refetchQueries({ queryKey: ['userData'] });
+      await Promise.all([
+        refreshAuth(),
+        queryClient.invalidateQueries({ queryKey: queryKeys.currentUser }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.anamnesisMe }),
+      ]);
 
       setModalText({
         title: 'Anamnese concluída!',
@@ -222,7 +227,7 @@ export default function AnamnesisScreen() {
       });
       setOpenModal('success');
     } catch (err: any) {
-      console.error('Erro ao salvar anamnese:', err);
+      devError('Erro ao salvar anamnese:', err);
       const msg =
         err?.response?.data?.Exception ||
         err?.response?.data?.message ||

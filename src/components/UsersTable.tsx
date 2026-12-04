@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -10,7 +10,7 @@ import { useRouter } from 'expo-router';
 import ErrorModal from './modals/ErrorModal';
 import { Eye, ChevronRight, Users } from 'lucide-react-native';
 import UserAvatar from './UserAvatar';
-import type { ListStudents } from '../models/students';
+import type { ListStudents, StudentItem } from '../models/students';
 
 const normalizeString = (str?: string) => {
   return (str || '')
@@ -19,7 +19,136 @@ const normalizeString = (str?: string) => {
     .toLowerCase();
 };
 
-export default function UsersTable(props: {
+function getAge(dateOfBirthString?: string) {
+  if (!dateOfBirthString) return null;
+
+  const today = new Date();
+  const birthDate = new Date(dateOfBirthString);
+
+  if (isNaN(birthDate.getTime())) return null;
+
+  let age = today.getFullYear() - birthDate.getFullYear();
+  const monthDiff = today.getMonth() - birthDate.getMonth();
+
+  if (
+    monthDiff < 0 ||
+    (monthDiff === 0 && today.getDate() < birthDate.getDate())
+  ) {
+    age--;
+  }
+
+  return age;
+}
+
+const UserRow = memo(function UserRow({
+  user,
+  isTablet,
+  onViewUser,
+}: {
+  user: StudentItem;
+  isTablet: boolean;
+  onViewUser: (id: number, roles?: string[]) => void;
+}) {
+  const isDeleted = user.ativo === false;
+  const calculatedAge = useMemo(
+    () => user.idade ?? getAge(user.dataNascimento),
+    [user.idade, user.dataNascimento]
+  );
+
+  const handlePress = useCallback(() => {
+    if (!isDeleted) {
+      onViewUser(user.id, user.roles);
+    }
+  }, [isDeleted, onViewUser, user.id, user.roles]);
+
+  return (
+    <TouchableOpacity
+      style={[
+        styles.userCard,
+        isDeleted && styles.userCardDeleted,
+        isTablet && styles.userCardTablet,
+      ]}
+      onPress={handlePress}
+      activeOpacity={isDeleted ? 1 : 0.88}
+    >
+      <View style={styles.userMainRow}>
+        <UserAvatar
+          userName={user.nome}
+          foto={user.caminhoFoto ? `${user.caminhoFoto}` : undefined}
+          size={52}
+        />
+        <View style={styles.userInfo}>
+          <View style={styles.nameStatusRow}>
+            <Text style={styles.userName} numberOfLines={1}>
+              {user.nome}
+            </Text>
+            {isDeleted ? (
+              <View style={styles.statusBadgeInactive}>
+                <Text style={styles.statusBadgeTextInactive}>Inativo</Text>
+              </View>
+            ) : (
+              <View style={styles.statusBadgeActive}>
+                <Text style={styles.statusBadgeTextActive}>Ativo</Text>
+              </View>
+            )}
+          </View>
+
+          <Text style={styles.userAge}>
+            Idade:{' '}
+            <Text style={styles.userAgeHighlight}>
+              {calculatedAge != null ? `${calculatedAge} anos` : '-'}
+            </Text>
+          </Text>
+
+          {user.roles && user.roles.length > 0 && (
+            <View style={styles.rolesContainer}>
+              {user.roles.map((role) => (
+                <View key={role} style={styles.roleBadgeContainer}>
+                  <Text style={styles.roleBadge}>{role}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
+      </View>
+
+      <View
+        style={[
+          styles.buttonContainer,
+          isTablet && styles.buttonContainerTablet,
+        ]}
+      >
+        <TouchableOpacity
+          style={[
+            styles.viewDataBtn,
+            isDeleted && styles.viewDataBtnDisabled,
+            isTablet && styles.viewDataBtnTablet,
+          ]}
+          onPress={handlePress}
+          disabled={isDeleted}
+          activeOpacity={0.8}
+        >
+          <Eye size={16} color={isDeleted ? '#94A3B8' : '#FFFFFF'} />
+          <Text
+            style={[
+              styles.viewDataBtnText,
+              isDeleted && styles.viewDataBtnTextDisabled,
+            ]}
+          >
+            Ver Dados
+          </Text>
+          <ChevronRight
+            size={16}
+            color={isDeleted ? '#94A3B8' : 'rgba(255, 255, 255, 0.75)'}
+            style={styles.chevronIcon}
+          />
+        </TouchableOpacity>
+      </View>
+    </TouchableOpacity>
+  );
+});
+
+export default memo(function UsersTable(props: {
   users: ListStudents;
   input: string;
   isLoading: boolean;
@@ -31,7 +160,7 @@ export default function UsersTable(props: {
     visible: false,
   });
 
-  function handleViewUserData(id: number, roles?: string[]) {
+  const handleViewUserData = useCallback((id: number, roles?: string[]) => {
     const isPersonal = roles?.some(
       (role) =>
         role.toLowerCase() === 'personal' || role.toLowerCase() === 'deletado'
@@ -52,34 +181,16 @@ export default function UsersTable(props: {
         content: `ID do usuário: ${id}`,
       });
     }
-  }
+  }, [router]);
 
-  function getAge(dateOfBirthString?: string) {
-    if (!dateOfBirthString) return null;
-
-    const today = new Date();
-    const birthDate = new Date(dateOfBirthString);
-
-    if (isNaN(birthDate.getTime())) return null;
-
-    let age = today.getFullYear() - birthDate.getFullYear();
-    const monthDiff = today.getMonth() - birthDate.getMonth();
-
-    if (
-      monthDiff < 0 ||
-      (monthDiff === 0 && today.getDate() < birthDate.getDate())
-    ) {
-      age--;
-    }
-
-    return age;
-  }
-
-  const filteredUsers = (props.users ?? []).filter(
-    (user) =>
-      user != null &&
-      normalizeString(user.nome).includes(normalizeString(props.input))
-  );
+  const filteredUsers = useMemo(() => {
+    const query = normalizeString(props.input);
+    const list = props.users ?? [];
+    if (!query) return list.filter((u) => u != null);
+    return list.filter(
+      (user) => user != null && normalizeString(user.nome).includes(query)
+    );
+  }, [props.users, props.input]);
 
   return (
     <View style={styles.usersTableContainer}>
@@ -137,109 +248,25 @@ export default function UsersTable(props: {
       )}
 
       {!props.isLoading &&
-        filteredUsers.map((user, index) => {
-          const isDeleted = user.ativo === false;
-          const calculatedAge = user.idade ?? getAge(user.dataNascimento);
-
-          return (
-            <TouchableOpacity
-              key={user.id ?? index}
-              style={[
-                styles.userCard,
-                isDeleted && styles.userCardDeleted,
-                isTablet && styles.userCardTablet,
-              ]}
-              onPress={() => !isDeleted && handleViewUserData(user.id, user.roles)}
-              activeOpacity={isDeleted ? 1 : 0.88}
-            >
-              <View style={styles.userMainRow}>
-                <UserAvatar
-                  userName={user.nome}
-                  foto={user.caminhoFoto ? `${user.caminhoFoto}` : undefined}
-                  size={52}
-                />
-                <View style={styles.userInfo}>
-                  <View style={styles.nameStatusRow}>
-                    <Text style={styles.userName} numberOfLines={1}>
-                      {user.nome}
-                    </Text>
-                    {isDeleted ? (
-                      <View style={styles.statusBadgeInactive}>
-                        <Text style={styles.statusBadgeTextInactive}>Inativo</Text>
-                      </View>
-                    ) : (
-                      <View style={styles.statusBadgeActive}>
-                        <Text style={styles.statusBadgeTextActive}>Ativo</Text>
-                      </View>
-                    )}
-                  </View>
-
-                  <Text style={styles.userAge}>
-                    Idade:{' '}
-                    <Text style={styles.userAgeHighlight}>
-                      {calculatedAge != null ? `${calculatedAge} anos` : '-'}
-                    </Text>
-                  </Text>
-
-                  {user.roles && user.roles.length > 0 && (
-                    <View style={styles.rolesContainer}>
-                      {user.roles.map((role, rIndex) => (
-                        <View key={rIndex} style={styles.roleBadgeContainer}>
-                          <Text style={styles.roleBadge}>{role}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
-                </View>
-              </View>
-
-              <View
-                style={[
-                  styles.buttonContainer,
-                  isTablet && styles.buttonContainerTablet,
-                ]}
-              >
-                <TouchableOpacity
-                  style={[
-                    styles.viewDataBtn,
-                    isDeleted && styles.viewDataBtnDisabled,
-                    isTablet && styles.viewDataBtnTablet,
-                  ]}
-                  onPress={() => handleViewUserData(user.id, user.roles)}
-                  disabled={isDeleted}
-                  activeOpacity={0.8}
-                >
-                  <Eye
-                    size={16}
-                    color={isDeleted ? '#94A3B8' : '#FFFFFF'}
-                  />
-                  <Text
-                    style={[
-                      styles.viewDataBtnText,
-                      isDeleted && styles.viewDataBtnTextDisabled,
-                    ]}
-                  >
-                    Ver Dados
-                  </Text>
-                  <ChevronRight
-                    size={16}
-                    color={isDeleted ? '#94A3B8' : 'rgba(255, 255, 255, 0.75)'}
-                    style={styles.chevronIcon}
-                  />
-                </TouchableOpacity>
-              </View>
-            </TouchableOpacity>
-          );
-        })}
-      <ErrorModal
-        visible={errorModal.visible}
-        title={errorModal.title}
-        content={errorModal.content}
-        onClose={() => setErrorModal((prev) => ({ ...prev, visible: false }))}
-      />
+        filteredUsers.map((user, index) => (
+          <UserRow
+            key={user.id ?? index}
+            user={user}
+            isTablet={isTablet}
+            onViewUser={handleViewUserData}
+          />
+        ))}
+      {errorModal.visible && (
+        <ErrorModal
+          visible={errorModal.visible}
+          title={errorModal.title}
+          content={errorModal.content}
+          onClose={() => setErrorModal((prev) => ({ ...prev, visible: false }))}
+        />
+      )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   usersTableContainer: {

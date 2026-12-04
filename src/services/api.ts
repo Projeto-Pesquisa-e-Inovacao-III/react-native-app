@@ -1,21 +1,22 @@
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
+import { devLog } from '../utils/logger';
 
 function resolveBackendHost() {
   const envHost = typeof process !== 'undefined' ? process.env.EXPO_PUBLIC_API_HOST : undefined;
   if (envHost && envHost.trim()) {
     const host = envHost.trim();
-    console.log('[API] Using backend host from EXPO_PUBLIC_API_HOST:', host);
+    devLog('[API] Using backend host from EXPO_PUBLIC_API_HOST:', host);
     return host;
   }
 
   if (Platform.OS === 'android') {
-    console.log('[API] EXPO_PUBLIC_API_HOST not set on Android; using emulator fallback 10.0.2.2');
+    devLog('[API] EXPO_PUBLIC_API_HOST not set on Android; using emulator fallback 10.0.2.2');
     return '10.0.2.2';
   }
 
-  console.log('[API] Falling back to localhost backend host');
+  devLog('[API] Falling back to localhost backend host');
   return 'localhost';
 }
 
@@ -23,27 +24,61 @@ export const BACKEND_HOST = resolveBackendHost();
 export const BASE_URL = `http://${BACKEND_HOST}:8080/api`;
 export const AUTH_TOKEN_KEY = 'auth_token';
 
-console.log('[API] Platform:', Platform.OS);
-console.log('[API] BACKEND_HOST:', BACKEND_HOST);
-console.log('[API] BASE_URL:', BASE_URL);
+devLog('[API] Platform:', Platform.OS);
+devLog('[API] BACKEND_HOST:', BACKEND_HOST);
+devLog('[API] BASE_URL:', BASE_URL);
 
 const exceptions = ['/login', '/register', '/forgot-password', '/logout'];
 
+// In-memory auth token cache to avoid hitting AsyncStorage on every HTTP request.
+// undefined = not yet hydrated from AsyncStorage; null = hydrated and absent.
+let cachedAuthToken: string | null | undefined = undefined;
+let tokenHydrationPromise: Promise<string | null> | null = null;
+
 export async function setAuthToken(token: string | null) {
+  tokenHydrationPromise = null;
   if (!token) {
+    cachedAuthToken = null;
     await AsyncStorage.removeItem(AUTH_TOKEN_KEY);
     return;
   }
 
+  cachedAuthToken = token;
   await AsyncStorage.setItem(AUTH_TOKEN_KEY, token);
 }
 
-export async function getAuthToken() {
-  return AsyncStorage.getItem(AUTH_TOKEN_KEY);
+export function getCachedAuthToken(): string | null {
+  return cachedAuthToken ?? null;
+}
+
+export async function getAuthToken(): Promise<string | null> {
+  if (cachedAuthToken !== undefined) {
+    return cachedAuthToken;
+  }
+
+  if (!tokenHydrationPromise) {
+    tokenHydrationPromise = AsyncStorage.getItem(AUTH_TOKEN_KEY)
+      .then((value) => {
+        cachedAuthToken = value;
+        return value;
+      })
+      .finally(() => {
+        tokenHydrationPromise = null;
+      });
+  }
+
+  return tokenHydrationPromise;
 }
 
 export async function clearAuthToken() {
+  tokenHydrationPromise = null;
+  cachedAuthToken = null;
   await AsyncStorage.removeItem(AUTH_TOKEN_KEY);
+}
+
+export function resetAuthTokenCache() {
+  tokenHydrationPromise = null;
+  cachedAuthToken = undefined;
 }
 
 export const api = axios.create({

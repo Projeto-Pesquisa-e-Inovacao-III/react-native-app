@@ -28,7 +28,8 @@ import {
   insertUserImage,
 } from '../../../src/constants/user';
 import { editPersonalProfile } from '../../../src/constants/personal';
-import { BASE_URL } from '../../../src/services/api';
+import { queryKeys } from '../../../src/constants/queryKeys';
+import { devLog, devError } from '../../../src/utils/logger';
 import type { UpdateUserDTO } from '../../../src/models/user';
 import type { PersonalDTO } from '../../../src/models/personal';
 
@@ -148,11 +149,12 @@ export default function EditUserScreen() {
   const [modalText, setModalText] = useState({ title: '', content: '' });
 
   const userInfo = useQuery<UserDataResponse>({
-    queryKey: ['userData'],
+    queryKey: queryKeys.currentUser,
     queryFn: async () => {
       const response = await findUserData();
       return response.data as UserDataResponse;
     },
+    staleTime: 2 * 60_000,
   });
 
   useEffect(() => {
@@ -206,7 +208,7 @@ export default function EditUserScreen() {
       const match = /\.(\w+)$/.exec(filename);
       const type = asset.mimeType || (match ? `image/${match[1]}` : 'image/jpeg');
 
-      console.log('[Upload] URI local:', asset.uri);
+      devLog('[Upload] URI local:', asset.uri);
 
       const formData = new FormData();
       formData.append('imagem', {
@@ -219,15 +221,19 @@ export default function EditUserScreen() {
       setUserImage(asset.uri);
 
       const uploadResponse = await insertUserImage(formData);
-      console.log('[Upload] Resposta do servidor:', uploadResponse?.status, JSON.stringify(uploadResponse?.data));
+      devLog('[Upload] Resposta do servidor:', uploadResponse?.status);
 
-      // Refetch para sincronizar os dados do usuário
-      await queryClient.refetchQueries({ queryKey: ['userData'] });
-      await queryClient.refetchQueries({ queryKey: ['user'] });
-
-      const updatedUserInfo = await findUserData();
-      const updatedCaminhoFoto = updatedUserInfo?.data?.caminhoFoto;
-      console.log('[Upload] caminhoFoto retornado pelo backend:', updatedCaminhoFoto);
+      // Single fetch + cache update via unified currentUser query key (eliminates 3x sequential calls)
+      const updatedUserData = await queryClient.fetchQuery<UserDataResponse>({
+        queryKey: queryKeys.currentUser,
+        queryFn: async () => {
+          const response = await findUserData();
+          return response.data as UserDataResponse;
+        },
+        staleTime: 0,
+      });
+      const updatedCaminhoFoto = updatedUserData?.caminhoFoto;
+      devLog('[Upload] caminhoFoto retornado pelo backend:', updatedCaminhoFoto);
 
       if (updatedCaminhoFoto) {
         const cleanFoto = updatedCaminhoFoto.replace(/^"|"$/g, '');
@@ -244,7 +250,7 @@ export default function EditUserScreen() {
       });
       setOpenModal('success');
     } catch (error: any) {
-      console.error('[Upload] Erro:', error?.response?.status, JSON.stringify(error?.response?.data), error?.message);
+      devError('[Upload] Erro:', error?.response?.status, error?.message);
       setModalText({
         title: 'Houve um erro',
         content:
@@ -274,8 +280,7 @@ export default function EditUserScreen() {
 
     try {
       await update(options);
-      await queryClient.refetchQueries({ queryKey: ['userData'] });
-      await queryClient.refetchQueries({ queryKey: ['user'] });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.currentUser });
       setModalText({
         title: 'Perfil atualizado!',
         content: 'Seu perfil foi atualizado com sucesso.',
@@ -312,8 +317,7 @@ export default function EditUserScreen() {
 
     try {
       await editPersonalProfile(options);
-      await queryClient.refetchQueries({ queryKey: ['userData'] });
-      await queryClient.refetchQueries({ queryKey: ['user'] });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.currentUser });
       setModalText({
         title: 'Perfil atualizado!',
         content: 'Seu perfil foi atualizado com sucesso.',
@@ -355,8 +359,7 @@ export default function EditUserScreen() {
       clearCachedAvatar();
       setUserImage('');
       await removerUserImage();
-      await queryClient.refetchQueries({ queryKey: ['userData'] });
-      await queryClient.refetchQueries({ queryKey: ['user'] });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.currentUser });
       setModalText({
         title: 'Imagem removida!',
         content: 'Sua imagem de perfil foi removida com sucesso.',

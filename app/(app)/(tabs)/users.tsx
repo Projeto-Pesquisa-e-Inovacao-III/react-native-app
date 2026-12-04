@@ -8,7 +8,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Search } from 'lucide-react-native';
 
 import { useAuth } from '../../../src/contexts/AuthContext';
@@ -54,7 +54,6 @@ export default function UsersRoute() {
   }, [filterSearch]);
 
   // Query de alunos para Personal
-  const [students, setStudents] = useState<StudentItem[]>([]);
   const {
     data: response,
     isLoading,
@@ -68,14 +67,11 @@ export default function UsersRoute() {
       return res.data;
     },
     enabled: isPersonalOnly,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
   });
 
-  useEffect(() => {
-    if (response?.content) {
-      setStudents(response.content);
-    }
-  }, [response]);
-
+  const students: StudentItem[] = response?.content ?? [];
   const pagination: PaginationInfo | null = response?.page ?? null;
 
   // Query de usuários para Admin
@@ -96,6 +92,8 @@ export default function UsersRoute() {
       return res.data;
     },
     enabled: isAdmin,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
   });
 
   const users: StudentItem[] = responseAdmin?.content ?? [];
@@ -175,10 +173,9 @@ export default function UsersRoute() {
         </View>
 
         <PaginatedList
-          key={page}
           page={page}
           pagination={currentPagination}
-          onPageChange={(newPage) => setPage(newPage)}
+          onPageChange={setPage}
         >
           <UsersTable
             input={filterSearch}

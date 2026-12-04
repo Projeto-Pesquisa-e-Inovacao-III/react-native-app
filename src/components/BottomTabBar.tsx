@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo, useCallback, useMemo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Svg, Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -178,78 +178,92 @@ function IconMore({ active }: { active: boolean }) {
 }
 
 type TabItemProps = {
+  tab: TabName;
   icon: React.ReactNode;
   label: string;
   active: boolean;
-  onPress: () => void;
+  onPress: (tab: TabName) => void;
 };
 
-function TabItem({ icon, label, active, onPress }: TabItemProps) {
+const TabItem = memo(function TabItem({ tab, icon, label, active, onPress }: TabItemProps) {
+  const handlePress = useCallback(() => onPress(tab), [onPress, tab]);
   return (
-    <TouchableOpacity style={styles.tabItem} onPress={onPress} activeOpacity={0.7}>
+    <TouchableOpacity style={styles.tabItem} onPress={handlePress} activeOpacity={0.7}>
       {icon}
       <Text style={[styles.tabLabel, active && styles.tabLabelActive]} numberOfLines={1}>
         {label}
       </Text>
     </TouchableOpacity>
   );
-}
+});
 
-export default function BottomTabBar({ activeTab, onTabPress, userRoles }: Props) {
+const BottomTabBar = memo(function BottomTabBar({ activeTab, onTabPress, userRoles }: Props) {
   const insets = useSafeAreaInsets();
   const bottomInset = Math.max(insets.bottom, 0);
-  const press = (tab: TabName) => onTabPress?.(tab);
+  const handlePress = useCallback((tab: TabName) => onTabPress?.(tab), [onTabPress]);
 
   const isPersonalOrAdmin = userRoles?.includes('personal') || userRoles?.includes('admin');
+  const barStyle = useMemo(
+    () => [styles.bar, { height: 60 + bottomInset, paddingBottom: bottomInset }],
+    [bottomInset]
+  );
 
   return (
-    <View style={[styles.bar, { height: 60 + bottomInset, paddingBottom: bottomInset }]}>
+    <View style={barStyle}>
       <TabItem
+        tab="home"
         icon={<IconHome active={activeTab === 'home'} />}
         label="Início"
         active={activeTab === 'home'}
-        onPress={() => press('home')}
+        onPress={handlePress}
       />
       <TabItem
+        tab="schedule"
         icon={<IconSchedule active={activeTab === 'schedule'} />}
         label="Agenda"
         active={activeTab === 'schedule'}
-        onPress={() => press('schedule')}
+        onPress={handlePress}
       />
 
       {isPersonalOrAdmin ? (
         <>
           <TabItem
+            tab="requests"
             icon={<IconRequests active={activeTab === 'requests'} />}
             label="Solicitações"
             active={activeTab === 'requests'}
-            onPress={() => press('requests')}
+            onPress={handlePress}
           />
           <TabItem
+            tab="users"
             icon={<IconUsers active={activeTab === 'users'} />}
             label="Usuários"
             active={activeTab === 'users'}
-            onPress={() => press('users')}
+            onPress={handlePress}
           />
         </>
       ) : (
         <TabItem
+          tab="plans"
           icon={<IconPlans active={activeTab === 'plans'} />}
           label="Planos"
           active={activeTab === 'plans'}
-          onPress={() => press('plans')}
+          onPress={handlePress}
         />
       )}
 
       <TabItem
+        tab="more"
         icon={<IconMore active={activeTab === 'more'} />}
         label="Mais opções"
         active={activeTab === 'more'}
-        onPress={() => press('more')}
+        onPress={handlePress}
       />
     </View>
   );
-}
+});
+
+export default BottomTabBar;
 
 const styles = StyleSheet.create({
   bar: {

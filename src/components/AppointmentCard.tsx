@@ -1,11 +1,11 @@
-import React, { useMemo } from "react";
+import React, { memo, useCallback, useMemo } from "react";
 import {
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { router } from "expo-router";
 import {
   Calendar,
   Check,
@@ -123,7 +123,15 @@ export interface AppointmentCardProps {
   onShowQrCode?: () => void;
 }
 
-export function AppointmentCard({
+const DEFAULT_STATUS_INFO = {
+  label: "Agendado",
+  variant: "confirmed" as const,
+  bg: "#F3F4F6",
+  color: "#374151",
+  dot: "#9CA3AF",
+};
+
+export const AppointmentCard = memo(function AppointmentCard({
   agendamentoId,
   status,
   name,
@@ -143,16 +151,8 @@ export function AppointmentCard({
   onOpenAi,
   onShowQrCode,
 }: AppointmentCardProps) {
-  const router = useRouter();
-
   const statusKey = (status || "").toUpperCase();
-  const statusInfo = STATUS_CONFIG[statusKey] || {
-    label: status || "Agendado",
-    variant: "confirmed" as const,
-    bg: "#F3F4F6",
-    color: "#374151",
-    dot: "#9CA3AF",
-  };
+  const statusInfo = STATUS_CONFIG[statusKey] || (status ? { ...DEFAULT_STATUS_INFO, label: status } : DEFAULT_STATUS_INFO);
 
   const formattedDate = useMemo(() => {
     if (!date) return "--";
@@ -165,16 +165,13 @@ export function AppointmentCard({
     return date;
   }, [date]);
 
-  const formattedTime = useMemo(() => {
-    if (!time) return "--:--";
-    return time;
-  }, [time]);
+  const formattedTime = time || "--:--";
 
   const isPendingConclusion =
     statusKey === "PENDENTE_PERSONAL_CONCLUIR";
   const isApproved = statusKey === "APROVADO" || statusKey === "CONFIRMADO";
 
-  function handleNavigateToDetail() {
+  const handleNavigateToDetail = useCallback(() => {
     if (onPress) {
       onPress();
       return;
@@ -185,7 +182,7 @@ export function AppointmentCard({
         params: { id: String(agendamentoId) },
       });
     }
-  }
+  }, [onPress, agendamentoId]);
 
   const hasActionButtons =
     !!onConfirm ||
@@ -215,7 +212,7 @@ export function AppointmentCard({
             <TouchableOpacity
               style={styles.sparklesHeaderBtn}
               onPress={onOpenAi}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              hitSlop={8}
             >
               <Sparkles size={14} color="#0F567F" />
             </TouchableOpacity>
@@ -372,7 +369,7 @@ export function AppointmentCard({
       )}
     </TouchableOpacity>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

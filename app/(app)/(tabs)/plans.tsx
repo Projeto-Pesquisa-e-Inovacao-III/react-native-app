@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useCallback, useMemo } from "react";
 import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
+  FlatList,
   Platform,
   TouchableOpacity,
   ActivityIndicator,
@@ -26,6 +26,15 @@ import {
   buyProductExhibition,
   desactivateProductExhibition,
 } from "../../../src/constants/products";
+import { queryKeys } from "../../../src/constants/queryKeys";
+
+type PreparedProduct = ProductExhibition & {
+  descricaoLista: string[];
+};
+
+const EMPTY_PRODUCTS: PreparedProduct[] = [];
+const packageKeyExtractor = (item: PreparedProduct) => String(item.id);
+const PackageSeparator = () => <View style={{ height: 20 }} />;
 
 type ModalType =
   | "add"
@@ -55,25 +64,22 @@ export default function PlansScreen() {
   });
   const [selectedPackageId, setSelectedPackageId] = useState<number | null>(null);
 
-  // Listas de produtos gerenciadas por estado para permitir inserção/edição/deleção em tempo real
-  const [productsExhibitions, setProductsExhibitions] = useState<ProductExhibition[]>([]);
-  const [productsExhibitionsAdicional, setProductsExhibitionsAdicional] = useState<ProductExhibition[]>([]);
-
   const { data: productsData, isLoading, refetch } = useQuery({
-    queryKey: ["productsExhibitions"],
+    queryKey: queryKeys.productsExhibitions,
     queryFn: () => getProductsExhibitions(),
-    select: (response: any) => ({
-      pacotes: (response.data || []).filter((p: ProductExhibition) => p.tipoProduto === "PACOTE"),
-      adicionais: (response.data || []).filter((p: ProductExhibition) => p.tipoProduto === "ADICIONAL"),
-    }),
+    select: (response: any) => {
+      const list: PreparedProduct[] = (response.data || []).map((p: ProductExhibition) => ({
+        ...p,
+        descricaoLista: p.beneficios?.map((b) => b.valor) || [],
+      }));
+      return {
+        pacotes: list.filter((p) => p.tipoProduto === "PACOTE" && p.status === "ATIVO"),
+        adicionais: list.filter((p) => p.tipoProduto === "ADICIONAL" && p.status === "ATIVO"),
+        all: list,
+      };
+    },
+    staleTime: 2 * 60_000,
   });
-
-  useEffect(() => {
-    if (productsData) {
-      setProductsExhibitions(productsData.pacotes);
-      setProductsExhibitionsAdicional(productsData.adicionais);
-    }
-  }, [productsData]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -81,13 +87,17 @@ export default function PlansScreen() {
     setRefreshing(false);
   }, [refetch]);
 
-  const activePackages = productsExhibitions.filter((p) => p.status === "ATIVO");
-  const activeAdicionais = productsExhibitionsAdicional.filter((p) => p.status === "ATIVO");
-  const currentList = activeTab === "pacotes" ? activePackages : activeAdicionais;
+  const currentList = useMemo(
+    () =>
+      activeTab === "pacotes"
+        ? (productsData?.pacotes ?? EMPTY_PRODUCTS)
+        : (productsData?.adicionais ?? EMPTY_PRODUCTS),
+    [activeTab, productsData]
+  );
 
   // ─── AÇÕES E FLUXOS FUNCIONAIS ─────────────────────────────────────────────
 
-  async function handleBuy(id: number) {
+  const handleBuy = useCallback(async (id: number) => {
     setOpenModal("loadingPagBank");
     try {
       await buyProductExhibition(id);
@@ -96,7 +106,8 @@ export default function PlansScreen() {
         content: "Seu pacote foi adquirido com sucesso!",
       });
       setOpenModal("success");
-      refetch();
+      void queryClient.invalidateQueries({ queryKey: queryKeys.productsExhibitions });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.overview });
     } catch {
       setModalInfos({
         title: "Erro na Compra",
@@ -104,31 +115,29 @@ export default function PlansScreen() {
       });
       setOpenModal("error");
     }
-  }
+  }, [queryClient]);
 
-  function handleOpenEdit(id: number, isAdicional: boolean = false) {
+  const handleOpenEdit = useCallback((id: number, isAdicional: boolean = false) => {
     setSelectedPackageId(id);
     setOpenModal(isAdicional ? "editAdditional" : "edit");
-  }
+  }, []);
 
-  function handleOpenDelete(id: number) {
+  const handleOpenDelete = useCallback((id: number) => {
     setSelectedPackageId(id);
     setOpenModal("delete");
-  }
+  }, []);
 
-  async function handleDeleteConfirm() {
+  const handleDeleteConfirm = useCallback(async () => {
     if (selectedPackageId !== null) {
       try {
         await desactivateProductExhibition(selectedPackageId);
-        setProductsExhibitions((prev) => prev.filter((p) => p.id !== selectedPackageId));
-        setProductsExhibitionsAdicional((prev) => prev.filter((p) => p.id !== selectedPackageId));
         setSelectedPackageId(null);
         setModalInfos({
           title: "Exclusão Concluída",
           content: "O pacote foi desativado com sucesso.",
         });
         setOpenModal("success");
-        refetch();
+        void queryClient.invalidateQueries({ queryKey: queryKeys.productsExhibitions });
       } catch {
         setModalInfos({
           title: "Erro ao excluir",
@@ -137,15 +146,54 @@ export default function PlansScreen() {
         setOpenModal("error");
       }
     }
-  }
+  }, [selectedPackageId, queryClient]);
 
-  function handleCloseModal() {
+  const handleCloseModal = useCallback(() => {
     setOpenModal(null);
     setSelectedPackageId(null);
-  }
+  }, []);
 
-  const selectedPackageData = [...productsExhibitions, ...productsExhibitionsAdicional].find(
-    (p) => p.id === selectedPackageId
+  const selectedPackageData = useMemo(
+    () => productsData?.all.find((p) => p.id === selectedPackageId),
+    [productsData, selectedPackageId]
+  );
+
+  const isAdicionalTab = activeTab === "adicionais";
+
+  const renderPackageItem = useCallback(
+    ({ item: pkg }: { item: PreparedProduct }) => (
+      <PackageCard
+        titulo={pkg.titulo}
+        subtitulo={pkg.subtitulo}
+        preco={pkg.preco}
+        duracaoMes={pkg.duracaoMes}
+        tipoAula={pkg.tipoAula}
+        quantidadeAula={pkg.quantidadeAula}
+        descricao={pkg.descricaoLista}
+        onClick={() => handleBuy(pkg.id!)}
+        setHandleEdit={() => handleOpenEdit(pkg.id!, isAdicionalTab)}
+        setHandleDelete={() => handleOpenDelete(pkg.id!)}
+        isAdmin={isAdmin}
+        isPersonal={isPersonal}
+      />
+    ),
+    [handleBuy, handleOpenEdit, handleOpenDelete, isAdicionalTab, isAdmin, isPersonal]
+  );
+
+  const listEmptyComponent = useMemo(
+    () =>
+      isLoading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color="#093A5D" />
+        </View>
+      ) : (
+        <View style={styles.emptyContainer}>
+          <Text style={styles.emptyText}>
+            Nenhum {activeTab === "pacotes" ? "pacote" : "adicional"} ativo no momento.
+          </Text>
+        </View>
+      ),
+    [isLoading, activeTab]
   );
 
   return (
@@ -183,43 +231,19 @@ export default function PlansScreen() {
         </View>
       </View>
 
-      {/* Lista de Cards */}
-      <ScrollView
+      {/* Lista Virtualizada de Cards */}
+      <FlatList
+        data={isLoading ? EMPTY_PRODUCTS : currentList}
+        keyExtractor={packageKeyExtractor}
+        renderItem={renderPackageItem}
+        ItemSeparatorComponent={PackageSeparator}
+        ListEmptyComponent={listEmptyComponent}
         contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#093A5D"]} />}
-      >
-        {isLoading ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color="#093A5D" />
-          </View>
-        ) : currentList.length > 0 ? (
-          <View style={styles.cardsContainer}>
-            {currentList.map((pkg) => (
-              <PackageCard
-                key={pkg.id}
-                titulo={pkg.titulo}
-                subtitulo={pkg.subtitulo}
-                preco={pkg.preco}
-                duracaoMes={pkg.duracaoMes}
-                tipoAula={pkg.tipoAula}
-                quantidadeAula={pkg.quantidadeAula}
-                descricao={pkg.beneficios?.map((b) => b.valor) || []}
-                onClick={() => handleBuy(pkg.id!)}
-                setHandleEdit={() => handleOpenEdit(pkg.id!, activeTab === "adicionais")}
-                setHandleDelete={() => handleOpenDelete(pkg.id!)}
-                isAdmin={isAdmin}
-                isPersonal={isPersonal}
-              />
-            ))}
-          </View>
-        ) : (
-          <View style={styles.emptyContainer}>
-            <Text style={styles.emptyText}>
-              Nenhum {activeTab === "pacotes" ? "pacote" : "adicional"} ativo no momento.
-            </Text>
-          </View>
-        )}
-      </ScrollView>
+        initialNumToRender={5}
+        maxToRenderPerBatch={5}
+        windowSize={5}
+      />
 
       {/* ─── INTEGRAÇÃO DOS MODAIS ───────────────────────────────────────────── */}
 
@@ -231,15 +255,13 @@ export default function PlansScreen() {
           isEdit={openModal === "edit"}
           packageValues={selectedPackageData}
           onClose={handleCloseModal}
-          packageCreated={setProductsExhibitions}
           callSuccessModal={() => {
             setModalInfos({
               title: openModal === "edit" ? "Edição Concluída" : "Pacote Criado",
               content: openModal === "edit" ? "O pacote foi editado com sucesso." : "O pacote foi adicionado com sucesso.",
             });
             setOpenModal("success");
-            void queryClient.invalidateQueries({ queryKey: ["productsExhibitions"] });
-            void refetch();
+            void queryClient.invalidateQueries({ queryKey: queryKeys.productsExhibitions });
           }}
         />
       )}
@@ -252,15 +274,13 @@ export default function PlansScreen() {
           isEdit={openModal === "editAdditional"}
           packageValues={selectedPackageData}
           onClose={handleCloseModal}
-          packageCreated={setProductsExhibitionsAdicional}
           callSuccessModal={() => {
             setModalInfos({
               title: openModal === "editAdditional" ? "Edição Concluída" : "Adicional Criado",
               content: openModal === "editAdditional" ? "O adicional foi editado com sucesso." : "O adicional foi criado com sucesso.",
             });
             setOpenModal("success");
-            void queryClient.invalidateQueries({ queryKey: ["productsExhibitions"] });
-            void refetch();
+            void queryClient.invalidateQueries({ queryKey: queryKeys.productsExhibitions });
           }}
         />
       )}
@@ -277,12 +297,14 @@ export default function PlansScreen() {
       )}
 
       {/* 4. Modal de Sucesso */}
-      <SuccessModal
-        visible={openModal === "success"}
-        title={modalInfos.title}
-        content={modalInfos.content}
-        onClose={handleCloseModal}
-      />
+      {openModal === "success" && (
+        <SuccessModal
+          visible={true}
+          title={modalInfos.title}
+          content={modalInfos.content}
+          onClose={handleCloseModal}
+        />
+      )}
 
       {/* 5. Modal de Erro */}
       {openModal === "error" && (

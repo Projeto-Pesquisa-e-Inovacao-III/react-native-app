@@ -2,6 +2,9 @@ import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { devWarn } from '../utils/logger';
+
+export const MAX_SAVED_NOTIFICATIONS = 100;
 
 /**
  * Configure top-level notification handler.
@@ -21,13 +24,10 @@ export function registerNotificationHandler(): void {
         }),
       });
     } catch (error) {
-      console.warn('[NotificationService] Failed to set global notification handler:', error);
+      devWarn('[NotificationService] Failed to set global notification handler:', error);
     }
   }
 }
-
-// Auto-register top-level notification handler upon module evaluation
-registerNotificationHandler();
 
 export const ANDROID_NOTIFICATION_CHANNEL_ID = 'agendamentos';
 
@@ -438,30 +438,43 @@ export async function getSavedNotifications(
 
 export function deduplicateNotifications(items: AppNotificationItem[]): AppNotificationItem[] {
   const map = new Map<string, AppNotificationItem>();
+  const timeById = new Map<string, number>();
+  // Secondary content index (title+body -> ids) avoids O(N^2) full-map scans
+  const idsByContent = new Map<string, string[]>();
+
+  const registerContentIndex = (id: string, contentKey: string) => {
+    const bucket = idsByContent.get(contentKey);
+    if (bucket) {
+      if (!bucket.includes(id)) bucket.push(id);
+    } else {
+      idsByContent.set(contentKey, [id]);
+    }
+  };
 
   for (const item of items) {
     if (!item || !item.id) continue;
 
+    const itemTime = new Date(item.createdAt || 0).getTime() || 0;
+    const contentKey = `${item.title.trim()}\0${item.body.trim()}`;
+
     // 1. Check exact ID match first
     let matchKey = map.has(item.id) ? item.id : null;
 
-    // 2. If one item has a backend numeric ID and another has a synthetic OS tray ID
-    // for the same event (matching title + body within 2 minutes), merge them into the backend ID
+    // 2. Check only items with matching title+body (O(1) bucket lookup)
     if (!matchKey) {
-      const itemTime = new Date(item.createdAt || 0).getTime();
-      for (const [key, existing] of map.entries()) {
-        const sameContent =
-          existing.title.trim() === item.title.trim() &&
-          existing.body.trim() === item.body.trim();
-        if (!sameContent) continue;
-
-        const existingIsNumeric = isBackendNumericId(existing.id);
+      const candidates = idsByContent.get(contentKey);
+      if (candidates) {
         const itemIsNumeric = isBackendNumericId(item.id);
-        if (existingIsNumeric !== itemIsNumeric) {
-          const existingTime = new Date(existing.createdAt || 0).getTime();
-          if (Math.abs(itemTime - existingTime) <= 120_000) {
-            matchKey = key;
-            break;
+        for (const candidateId of candidates) {
+          const existing = map.get(candidateId);
+          if (!existing) continue;
+          const existingIsNumeric = isBackendNumericId(existing.id);
+          if (existingIsNumeric !== itemIsNumeric) {
+            const existingTime = timeById.get(candidateId) ?? 0;
+            if (Math.abs(itemTime - existingTime) <= 120_000) {
+              matchKey = candidateId;
+              break;
+            }
           }
         }
       }
@@ -469,6 +482,8 @@ export function deduplicateNotifications(items: AppNotificationItem[]): AppNotif
 
     if (!matchKey) {
       map.set(item.id, item);
+      timeById.set(item.id, itemTime);
+      registerContentIndex(item.id, contentKey);
     } else {
       const existing = map.get(matchKey)!;
       const preferItemId = isBackendNumericId(item.id) && !isBackendNumericId(existing.id);
@@ -494,28 +509,36 @@ export function deduplicateNotifications(items: AppNotificationItem[]): AppNotif
         },
       };
 
+      const mergedTime = new Date(mergedItem.createdAt || 0).getTime() || 0;
+
       if (preferredId !== matchKey) {
         map.delete(matchKey);
+        timeById.delete(matchKey);
       }
       map.set(preferredId, mergedItem);
+      timeById.set(preferredId, mergedTime);
+      registerContentIndex(preferredId, contentKey);
     }
   }
 
-  return Array.from(map.values()).sort(
-    (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-  );
+  return Array.from(map.values())
+    .sort((a, b) => (timeById.get(b.id) ?? 0) - (timeById.get(a.id) ?? 0))
+    .slice(0, MAX_SAVED_NOTIFICATIONS);
 }
 
 export async function saveNotificationsLocally(
   items: AppNotificationItem[],
-  userId?: string | number | null
+  userId?: string | number | null,
+  options?: { skipDedupe?: boolean }
 ): Promise<void> {
   const key = getNotificationStorageKey(userId);
   try {
-    const deduplicated = deduplicateNotifications(items);
-    await AsyncStorage.setItem(key, JSON.stringify(deduplicated));
+    const toPersist = options?.skipDedupe
+      ? items.slice(0, MAX_SAVED_NOTIFICATIONS)
+      : deduplicateNotifications(items);
+    await AsyncStorage.setItem(key, JSON.stringify(toPersist));
   } catch (error) {
-    console.warn(`[NotificationService] Error saving notifications to ${key}:`, error);
+    devWarn(`[NotificationService] Error saving notifications to ${key}:`, error);
   }
 }
 

@@ -35,7 +35,6 @@ import {
 import { useAuth } from "../../../src/contexts/AuthContext";
 import {
   acceptUserAppointment,
-  appointmentAtCalendar,
   concludeAppointment,
   findAppointmentById,
   getOrCreateTrainingRecommendation,
@@ -43,7 +42,37 @@ import {
   refuseAppointment,
   reportAbsencePersonal,
 } from "../../../src/constants/schedule";
+import { queryKeys } from "../../../src/constants/queryKeys";
+import { devError } from "../../../src/utils/logger";
 import type { AbsenceAppointment } from "../../../src/models/schedule";
+
+const EMPTY_ROLES: string[] = [];
+
+function extractAiErrorMessage(error: unknown): string {
+  const responseData =
+    error &&
+    typeof error === "object" &&
+    "response" in error &&
+    error.response &&
+    typeof error.response === "object" &&
+    "data" in error.response
+      ? (error.response as { data?: unknown }).data
+      : undefined;
+  const apiMessage =
+    responseData && typeof responseData === "object"
+      ? Object.values(responseData).find(
+          (value): value is string => typeof value === "string",
+        )
+      : typeof responseData === "string"
+        ? responseData
+        : undefined;
+  return (
+    apiMessage ||
+    (error instanceof Error
+      ? error.message
+      : "Não foi possível carregar a recomendação. Tente novamente.")
+  );
+}
 
 import UserAvatar from "../../../src/components/UserAvatar";
 import SummaryCard from "../../../src/components/SummaryCard";
@@ -119,10 +148,6 @@ export default function ScheduleDetailsScreen() {
     content: string;
   } | null>(null);
   const [aiPanelOpen, setAiPanelOpen] = useState(false);
-  const [aiRecommendation, setAiRecommendation] = useState<string | null>(null);
-  const [isLoadingAiRecommendation, setIsLoadingAiRecommendation] = useState(false);
-  const [aiRecommendationError, setAiRecommendationError] = useState<string | null>(null);
-  const [aiRecommendationNotice, setAiRecommendationNotice] = useState<string | null>(null);
   const [selectedQrAppointment, setSelectedQrAppointment] =
     useState<AppointmentForQr | null>(null);
 
@@ -135,12 +160,13 @@ export default function ScheduleDetailsScreen() {
     refetch: refetchAppointment,
     isFetching: isFetchingAppointment,
   } = useQuery({
-    queryKey: ["appointmentDetails", appointmentId],
+    queryKey: queryKeys.appointmentDetails(appointmentId),
     queryFn: async () => {
       const res = await findAppointmentById(appointmentId);
       return res.data;
     },
     enabled: !Number.isNaN(appointmentId) && appointmentId > 0,
+    staleTime: 60_000,
     retry: (failureCount, error: any) => {
       if (error?.response?.status === 400 || error?.response?.status === 404)
         return false;
@@ -158,22 +184,17 @@ export default function ScheduleDetailsScreen() {
     }
   }, [isAppointmentError, appointmentError, router]);
 
-  // 2. Busca eventos do calendário (para checagem no reagendamento)
-  const { data: calendarData } = useQuery({
-    queryKey: ["appointmentsAtCalendar"],
-    queryFn: () => appointmentAtCalendar(),
-  });
-
-  // 3. Resumos anteriores do aluno (apenas para personal e admin)
+  // 2. Resumos anteriores do aluno (apenas para personal e admin)
   const alunoId = appointmentData?.aluno?.id;
   const {
     data: resumosData,
     isLoading: isLoadingResumos,
     isFetching: isFetchingResumos,
   } = useQuery({
-    queryKey: ["appointmentResumes", alunoId],
+    queryKey: queryKeys.appointmentResumes(alunoId),
     queryFn: () => getAppointmentResumes(alunoId!, 0, 3),
     enabled: !!alunoId && (isPersonal || isAdmin),
+    staleTime: 5 * 60_000,
   });
 
   const last3Appointments: any[] = resumosData?.data?.content ?? [];
@@ -182,80 +203,78 @@ export default function ScheduleDetailsScreen() {
     : appointmentData?.aluno?.nome;
   const lastNote = appointmentData?.descricao || "";
 
-  const loadAiRecommendation = useCallback(async () => {
-    setAiRecommendation(null);
-    setAiRecommendationError(null);
-    setIsLoadingAiRecommendation(true);
-    try {
-      const response = await getOrCreateTrainingRecommendation(appointmentId);
-      if (typeof response.data !== "string" || !response.data.trim()) {
-        throw new Error("A API não retornou uma recomendação de treino válida.");
+  // 3. Recomendação de treino com IA (cacheada via React Query quando o painel é aberto)
+  const canFetchAiRecommendation =
+    aiPanelOpen &&
+    appointmentData?.status === "APROVADO" &&
+    !Number.isNaN(appointmentId) &&
+    appointmentId > 0;
+
+  const aiRecommendationQuery = useQuery({
+    queryKey: queryKeys.trainingRecommendation(appointmentId),
+    queryFn: async () => {
+      try {
+        const response = await getOrCreateTrainingRecommendation(appointmentId);
+        if (typeof response.data !== "string" || !response.data.trim()) {
+          throw new Error("A API não retornou uma recomendação de treino válida.");
+        }
+        return response.data;
+      } catch (error) {
+        devError("Failed to load AI training recommendation:", error);
+        throw error;
       }
-      setAiRecommendation(response.data);
-    } catch (error) {
-      console.error("Failed to load AI training recommendation:", error);
-      const responseData =
-        error &&
-        typeof error === "object" &&
-        "response" in error &&
-        error.response &&
-        typeof error.response === "object" &&
-        "data" in error.response
-          ? error.response.data
-          : undefined;
-      const apiMessage =
-        responseData && typeof responseData === "object"
-          ? Object.values(responseData).find(
-              (value): value is string => typeof value === "string",
-            )
-          : typeof responseData === "string"
-            ? responseData
-            : undefined;
-      setAiRecommendationError(
-        apiMessage ||
-          (error instanceof Error
-            ? error.message
-            : "Não foi possível carregar a recomendação. Tente novamente."),
-      );
-    } finally {
-      setIsLoadingAiRecommendation(false);
-    }
-  }, [appointmentId]);
+    },
+    enabled: canFetchAiRecommendation,
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+
+  const aiRecommendation =
+    appointmentData?.status === "APROVADO"
+      ? (aiRecommendationQuery.data ?? null)
+      : null;
+  const isLoadingAiRecommendation =
+    canFetchAiRecommendation &&
+    (aiRecommendationQuery.isLoading || aiRecommendationQuery.isFetching);
+  const aiRecommendationError =
+    appointmentData?.status === "APROVADO" && aiRecommendationQuery.isError
+      ? extractAiErrorMessage(aiRecommendationQuery.error)
+      : null;
+  const aiRecommendationNotice =
+    aiPanelOpen && appointmentData?.status !== "APROVADO"
+      ? "A recomendação personalizada poderá ser gerada depois que este agendamento for aprovado."
+      : null;
+
+  const loadAiRecommendation = useCallback(() => {
+    void aiRecommendationQuery.refetch();
+  }, [aiRecommendationQuery]);
 
   const openAiPanel = useCallback(() => {
     setAiPanelOpen(true);
-    if (appointmentData?.status !== "APROVADO") {
-      setAiRecommendation(null);
-      setAiRecommendationError(null);
-      setAiRecommendationNotice(
-        "A recomendação personalizada poderá ser gerada depois que este agendamento for aprovado.",
-      );
-      return;
-    }
-
-    setAiRecommendationNotice(null);
-    void loadAiRecommendation();
-  }, [appointmentData?.status, loadAiRecommendation]);
+  }, []);
 
   // Condição para liberação dos botões de conclusão/ausência pelo personal (a partir do dia da aula)
   const buttonsActionsCondition = useMemo(() => {
     if (!appointmentData?.dataInicio) return false;
-    const today = new Date(startOfDay(new Date()));
-    const appt = new Date(startOfDay(new Date(appointmentData.dataInicio)));
+    const today = startOfDay(new Date());
+    const appt = startOfDay(new Date(appointmentData.dataInicio));
     return today >= appt;
   }, [appointmentData?.dataInicio]);
 
   const onRefresh = useCallback(async () => {
-    await Promise.all([
-      refetchAppointment(),
-      queryClient.invalidateQueries({
-        queryKey: ["appointmentResumes", alunoId],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: ["studentTrainingMetrics", alunoId, 90],
-      }),
-    ]);
-  }, [refetchAppointment, queryClient, alunoId]);
+    const tasks: Promise<unknown>[] = [refetchAppointment()];
+    if (alunoId && (isPersonal || isAdmin)) {
+      tasks.push(
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.appointmentResumes(alunoId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.studentTrainingMetrics(alunoId, 90),
+        }),
+      );
+    }
+    await Promise.all(tasks);
+  }, [refetchAppointment, queryClient, alunoId, isPersonal, isAdmin]);
 
   function handleSuccessModal(title: string, content: string) {
     setSuccessModalInfo({ title, content });
@@ -271,12 +290,11 @@ export default function ScheduleDetailsScreen() {
     handleSuccessModal(title, content);
     await Promise.all([
       queryClient.invalidateQueries({
-        queryKey: ["appointmentDetails", appointmentId],
+        queryKey: queryKeys.appointmentDetails(appointmentId),
       }),
-      queryClient.invalidateQueries({ queryKey: ["appointmentsAtCalendar"] }),
-      queryClient.invalidateQueries({ queryKey: ["personalWeeklySchedule"] }),
-      queryClient.invalidateQueries({ queryKey: ["userAppointments"] }),
-      queryClient.invalidateQueries({ queryKey: ["overview"] }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.personalWeeklySchedulePrefix }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.personalRequestsPrefix }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.overview }),
     ]);
   };
 
@@ -370,12 +388,14 @@ export default function ScheduleDetailsScreen() {
   ) {
     try {
       await concludeAppointment(idToConclude, data);
-      await handleActionSuccess(
-        "Agendamento Concluído",
-        "O agendamento foi concluído com sucesso.",
-      );
-      await queryClient.invalidateQueries({ queryKey: ["appointmentResumes"] });
-      await queryClient.invalidateQueries({ queryKey: ["studentTrainingMetrics"] });
+      await Promise.all([
+        handleActionSuccess(
+          "Agendamento Concluído",
+          "O agendamento foi concluído com sucesso.",
+        ),
+        queryClient.invalidateQueries({ queryKey: queryKeys.appointmentResumesPrefix }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.studentTrainingMetricsPrefix }),
+      ]);
     } catch (error) {
       handleActionError(
         "Erro ao concluir o agendamento",
@@ -994,7 +1014,7 @@ export default function ScheduleDetailsScreen() {
           goToNextStep={!isPersonal}
           openModalExtern={handleSuccessReschedule}
           errorModal={(t, m) => handleErrorModal(t, m)}
-          typeUser={roles || []}
+          typeUser={roles ?? EMPTY_ROLES}
         />
       )}
 
@@ -1017,24 +1037,28 @@ export default function ScheduleDetailsScreen() {
       )}
 
       {/* Painel de Análise do Treinador IA */}
-      <AiPanelModal
-        visible={aiPanelOpen}
-        onClose={() => setAiPanelOpen(false)}
-        analiseIa={appointmentData?.analiseIa}
-        recommendationText={aiRecommendation}
-        isLoading={isLoadingAiRecommendation}
-        error={aiRecommendationError}
-        notice={aiRecommendationNotice}
-        onRetry={loadAiRecommendation}
-        note={lastNote}
-        studentName={displayName}
-        studentId={alunoId}
-      />
-      <QRCodeDisplayModal
-        visible={!!selectedQrAppointment}
-        appointment={selectedQrAppointment}
-        onClose={() => setSelectedQrAppointment(null)}
-      />
+      {aiPanelOpen && (
+        <AiPanelModal
+          visible={aiPanelOpen}
+          onClose={() => setAiPanelOpen(false)}
+          analiseIa={appointmentData?.analiseIa}
+          recommendationText={aiRecommendation}
+          isLoading={isLoadingAiRecommendation}
+          error={aiRecommendationError}
+          notice={aiRecommendationNotice}
+          onRetry={loadAiRecommendation}
+          note={lastNote}
+          studentName={displayName}
+          studentId={alunoId}
+        />
+      )}
+      {selectedQrAppointment && (
+        <QRCodeDisplayModal
+          visible={!!selectedQrAppointment}
+          appointment={selectedQrAppointment}
+          onClose={() => setSelectedQrAppointment(null)}
+        />
+      )}
     </View>
   );
 }

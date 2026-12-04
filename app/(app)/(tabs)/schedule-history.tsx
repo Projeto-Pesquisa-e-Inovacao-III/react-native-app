@@ -1,10 +1,9 @@
 
 
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,8 +12,8 @@ import {
   View,
 } from 'react-native';
 import { ArrowLeft, CalendarDays, RotateCcw, Search, X } from 'lucide-react-native';
-import { useQuery } from '@tanstack/react-query';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { findPersonalRequests } from '../../../src/constants/schedule';
 import type { PaginatedResponse, ScheduleAfterInserted } from '../../../src/models/schedule';
@@ -25,14 +24,16 @@ import DateRangePickerModal, {
 import RowWithHeaderTitle from '../../../src/components/RowWithHeaderTitle';
 import PaginatedList from '../../../src/components/PaginatedList';
 
+const APPOINTMENT_DATE_FORMATTER = new Intl.DateTimeFormat('pt-BR', {
+  day: '2-digit',
+  month: 'long',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
 function formatAppointmentDate(date: Date | string) {
-  return new Intl.DateTimeFormat('pt-BR', {
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(date));
+  return APPOINTMENT_DATE_FORMATTER.format(new Date(date));
 }
 
 function getStatus(status: string) {
@@ -73,7 +74,7 @@ export default function ScheduleHistoryRoute() {
     setPage(newPage);
   }
 
-  const { data, isLoading, isFetching, refetch } = useQuery({
+  const { data, isLoading, isFetching } = useQuery({
     queryKey: ['scheduleHistoryPaginated', page, debouncedSearch, dateRange.start, dateRange.end],
     queryFn: async () => {
       const response = await findPersonalRequests(
@@ -87,50 +88,53 @@ export default function ScheduleHistoryRoute() {
       );
       return response.data as PaginatedResponse<ScheduleAfterInserted>;
     },
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
     retry: false,
   });
 
-  useFocusEffect(
-    useCallback(() => {
-      void refetch();
-    }, [refetch]),
-  );
-
   const appointments = data?.content ?? [];
   const hasFilters = Boolean(search || dateRange.start || dateRange.end);
-  const rows = appointments.map((appointment) => {
-    const status = getStatus(appointment.status);
-    const address = appointment.endereco?.cep
-      ? `${appointment.endereco.cep.logradouro}, ${appointment.endereco.numero} - ${appointment.endereco.cep.bairro}`
-      : 'Endereço não informado';
+  const rows = useMemo(
+    () =>
+      appointments.map((appointment) => {
+        const status = getStatus(appointment.status);
+        const address = appointment.endereco?.cep
+          ? `${appointment.endereco.cep.logradouro}, ${appointment.endereco.numero} - ${appointment.endereco.cep.bairro}`
+          : 'Endereço não informado';
 
-    return {
-      id: appointment.agendamentoId,
-      headerTitle: formatAppointmentDate(appointment.dataInicio),
-      title: appointment.tipoAula,
-      subtitle: (
-        <View style={styles.subtitle}>
-          <Text style={styles.statusText}>
-            <Text style={{ color: status.color }}>● </Text>
-            Status: {status.label}
-          </Text>
-          <Text style={styles.addressText}>{address}</Text>
-        </View>
-      ),
-    };
-  });
+        return {
+          id: appointment.agendamentoId,
+          headerTitle: formatAppointmentDate(appointment.dataInicio),
+          title: appointment.tipoAula,
+          subtitle: (
+            <View style={styles.subtitle}>
+              <Text style={styles.statusText}>
+                <Text style={{ color: status.color }}>● </Text>
+                Status: {status.label}
+              </Text>
+              <Text style={styles.addressText}>{address}</Text>
+            </View>
+          ),
+        };
+      }),
+    [appointments]
+  );
 
-  function clearFilters() {
+  const clearFilters = useCallback(() => {
     setSearch('');
     setDateRange({ start: '', end: '' });
-  }
+  }, []);
 
-  function handleDetailsClick(id: number) {
-    router.push({
-      pathname: '/(app)/(tabs)/schedule-details',
-      params: { id },
-    });
-  }
+  const handleDetailsClick = useCallback(
+    (id: number) => {
+      router.push({
+        pathname: '/(app)/(tabs)/schedule-details',
+        params: { id },
+      });
+    },
+    [router]
+  );
 
   return (
     <View style={styles.screen}>
@@ -224,12 +228,14 @@ export default function ScheduleHistoryRoute() {
         )}
       </ScrollView>
 
-      <DateRangePickerModal
-        visible={dateModalVisible}
-        initialRange={dateRange}
-        onClose={() => setDateModalVisible(false)}
-        onApply={setDateRange}
-      />
+      {dateModalVisible && (
+        <DateRangePickerModal
+          visible={dateModalVisible}
+          initialRange={dateRange}
+          onClose={() => setDateModalVisible(false)}
+          onApply={setDateRange}
+        />
+      )}
     </View>
   );
 }

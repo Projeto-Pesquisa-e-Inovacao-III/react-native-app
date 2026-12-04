@@ -1,6 +1,6 @@
-import { useState } from "react";
+import React, { memo, useCallback, useState } from "react";
 import { ChevronDown, ChevronUp, Users } from "lucide-react-native";
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
 type PersonalMetrics = {
   name: string;
@@ -54,7 +54,7 @@ function initials(name: string) {
     .toUpperCase();
 }
 
-function PersonalMetricGroup({
+const PersonalMetricGroup = memo(function PersonalMetricGroup({
   group,
 }: {
   group: (typeof METRIC_GROUPS)[number];
@@ -97,9 +97,9 @@ function PersonalMetricGroup({
       })}
     </View>
   );
-}
+});
 
-function PersonalDetail({ personal }: { personal: PersonalMetrics }) {
+const PersonalDetail = memo(function PersonalDetail({ personal }: { personal: PersonalMetrics }) {
   return (
     <View style={styles.detailMetrics}>
       {METRIC_LABELS.map(({ key, label }) => (
@@ -110,24 +110,25 @@ function PersonalDetail({ personal }: { personal: PersonalMetrics }) {
       ))}
     </View>
   );
-}
+});
 
-function PersonalCard({
+const PersonalCard = memo(function PersonalCard({
   personal,
   expanded,
-  onPress,
+  onToggle,
 }: {
   personal: PersonalMetrics;
   expanded: boolean;
-  onPress: () => void;
+  onToggle: (name: string) => void;
 }) {
   const Chevron = expanded ? ChevronUp : ChevronDown;
+  const handlePress = useCallback(() => onToggle(personal.name), [onToggle, personal.name]);
 
   return (
     <View style={[styles.personalCard, expanded && styles.personalCardExpanded]}>
       <Pressable
         style={styles.personalCardHeader}
-        onPress={onPress}
+        onPress={handlePress}
         accessibilityRole="button"
         accessibilityState={{ expanded }}
         accessibilityLabel={`${personal.name}, ${expanded ? "recolher" : "expandir"} indicadores`}
@@ -149,12 +150,14 @@ function PersonalCard({
       {expanded ? <PersonalDetail personal={personal} /> : null}
     </View>
   );
-}
+});
 
-export default function DashboardTeam() {
+export default memo(function DashboardTeam() {
   const [expandedPersonal, setExpandedPersonal] = useState<string | null>(DEMO_PERSONALS[0].name);
-  const { width } = useWindowDimensions();
-  const compact = width < 400;
+
+  const handleToggle = useCallback((name: string) => {
+    setExpandedPersonal((current) => (current === name ? null : name));
+  }, []);
 
   return (
     <View style={styles.content}>
@@ -189,18 +192,16 @@ export default function DashboardTeam() {
             key={personal.name}
             personal={personal}
             expanded={expandedPersonal === personal.name}
-            onPress={() =>
-              setExpandedPersonal((current) => current === personal.name ? null : personal.name)
-            }
+            onToggle={handleToggle}
           />
         ))}
-        <Text style={[styles.demoDisclaimer, compact && styles.demoDisclaimerCompact]}>
+        <Text style={styles.demoDisclaimer}>
           Valores ilustrativos para demonstração; ainda não conectados ao backend.
         </Text>
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   content: {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
   StyleSheet,
@@ -50,36 +50,14 @@ function getApiErrorMessage(error: unknown) {
 type WaveformBarProps = {
   baseHeight: number;
   isActive: boolean;
-  normalizedVolume: number;
+  scaleAnim: Animated.Value;
 };
 
-function WaveformBar({
+const WaveformBar = memo(function WaveformBar({
   baseHeight,
   isActive,
-  normalizedVolume,
+  scaleAnim,
 }: WaveformBarProps) {
-  const animVal = useRef(new Animated.Value(0.12)).current;
-
-  useEffect(() => {
-    if (isActive) {
-      const scale = 0.15 + normalizedVolume * 1.55;
-      Animated.spring(animVal, {
-        toValue: scale,
-        useNativeDriver: true,
-        damping: 5,
-        stiffness: 180,
-        mass: 0.5,
-      }).start();
-    } else {
-      Animated.spring(animVal, {
-        toValue: 0.12,
-        useNativeDriver: true,
-        damping: 10,
-        stiffness: 80,
-      }).start();
-    }
-  }, [isActive, normalizedVolume]);
-
   return (
     <Animated.View
       style={[
@@ -87,13 +65,13 @@ function WaveformBar({
         {
           height: baseHeight,
           backgroundColor: "#0A3D62",
-          transform: [{ scaleY: animVal }],
+          transform: [{ scaleY: scaleAnim }],
           opacity: isActive ? 1 : 0.25,
         },
       ]}
     />
   );
-}
+});
 
 const BAR_BASE_HEIGHTS = [28, 44, 60, 36, 52, 40, 24];
 
@@ -106,7 +84,9 @@ export default function AiVoiceScreen() {
   const [isExtracting, setIsExtracting] = useState(false);
   const [transcriptionText, setTranscriptionText] = useState<string | null>(null);
   const [hasFinalTranscription, setHasFinalTranscription] = useState(false);
-  const [normalizedVolume, setNormalizedVolume] = useState(0);
+  // Drive all 14 waveform bars from a single native-thread Animated.Value -> 0 React re-renders during recording
+  const volumeScale = useRef(new Animated.Value(0.12)).current;
+  const activeSpringRef = useRef<Animated.CompositeAnimation | null>(null);
   const [errorModal, setErrorModal] = useState<{
     visible: boolean;
     title: string;
@@ -120,6 +100,31 @@ export default function AiVoiceScreen() {
   const isCancellingRef = useRef(false);
   const isStartingRef = useRef(false);
   const isRecognitionActiveRef = useRef(false);
+
+  const animateWaveform = useCallback(
+    (toValue: number, active: boolean) => {
+      activeSpringRef.current?.stop();
+      const spring = Animated.spring(volumeScale, {
+        toValue,
+        useNativeDriver: true,
+        damping: active ? 5 : 10,
+        stiffness: active ? 180 : 80,
+        mass: active ? 0.5 : 1,
+      });
+      activeSpringRef.current = spring;
+      spring.start();
+    },
+    [volumeScale]
+  );
+
+  useEffect(() => {
+    if (!isRecording) {
+      animateWaveform(0.12, false);
+    }
+    return () => {
+      activeSpringRef.current?.stop();
+    };
+  }, [isRecording, animateWaveform]);
 
   useSpeechRecognitionEvent('start', () => {
     isRecognitionActiveRef.current = true;
@@ -204,7 +209,7 @@ export default function AiVoiceScreen() {
 
   useSpeechRecognitionEvent('volumechange', (event) => {
     const vol = Math.max(0, Math.min(1, (event.value + 2) / 12));
-    setNormalizedVolume(vol);
+    animateWaveform(0.15 + vol * 1.55, true);
   });
 
   const startRecording = useCallback(async () => {
@@ -336,7 +341,7 @@ export default function AiVoiceScreen() {
   const startRecordingRef = useRef(startRecording);
   useEffect(() => {
     startRecordingRef.current = startRecording;
-  });
+  }, [startRecording]);
 
   useEffect(() => {
     if (!isSpeechRecognitionAvailable) {
@@ -374,22 +379,24 @@ export default function AiVoiceScreen() {
         isExtracting={isExtracting}
         transcriptionText={transcriptionText}
         hasFinalTranscription={hasFinalTranscription}
-        normalizedVolume={normalizedVolume}
+        volumeScale={volumeScale}
         onStart={startRecording}
         onStop={stopRecording}
         onCancel={cancelRecording}
         onContinue={continueToConfirmation}
       />
-      <ErrorModal
-        visible={errorModal.visible}
-        title={errorModal.title}
-        content={errorModal.content}
-        onClose={() => {
-          const cb = errorModal.onClose;
-          setErrorModal({ visible: false, title: "", content: "" });
-          cb?.();
-        }}
-      />
+      {errorModal.visible && (
+        <ErrorModal
+          visible={errorModal.visible}
+          title={errorModal.title}
+          content={errorModal.content}
+          onClose={() => {
+            const cb = errorModal.onClose;
+            setErrorModal({ visible: false, title: "", content: "" });
+            cb?.();
+          }}
+        />
+      )}
     </>
   );
 }
@@ -402,21 +409,21 @@ type AiVoiceUIProps = {
   isExtracting: boolean;
   transcriptionText: string | null;
   hasFinalTranscription: boolean;
-  normalizedVolume: number;
+  volumeScale: Animated.Value;
   onStart: () => void;
   onStop: () => void;
   onCancel: () => void;
   onContinue: () => void;
 };
 
-function AiVoiceUI({
+const AiVoiceUI = memo(function AiVoiceUI({
   insets,
   isRecording,
   isTranscribing,
   isExtracting,
   transcriptionText,
   hasFinalTranscription,
-  normalizedVolume,
+  volumeScale,
   onStart,
   onStop,
   onCancel,
@@ -482,7 +489,7 @@ function AiVoiceUI({
                 key={`left-${i}`}
                 baseHeight={h}
                 isActive={isRecording}
-                normalizedVolume={normalizedVolume}
+                scaleAnim={volumeScale}
               />
             ))}
           </View>
@@ -512,7 +519,7 @@ function AiVoiceUI({
                 key={`right-${i}`}
                 baseHeight={h}
                 isActive={isRecording}
-                normalizedVolume={normalizedVolume}
+                scaleAnim={volumeScale}
               />
             ))}
           </View>
@@ -575,7 +582,7 @@ function AiVoiceUI({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {
