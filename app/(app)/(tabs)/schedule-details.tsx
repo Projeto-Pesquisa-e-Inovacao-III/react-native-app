@@ -601,7 +601,7 @@ export default function ScheduleDetailsScreen() {
             {/* Linha de Data e Horário */}
             <View style={styles.row}>
               <View style={[styles.card, styles.dateTimeCard]}>
-                <CalendarDays size={20} color="#19587A" />
+                <CalendarDays size={22} color="#19587A" />
                 <View style={styles.dateTimeTextCol}>
                   <Text style={styles.metricLabel}>DATA</Text>
                   <Text style={styles.metricValue}>{formattedDate}</Text>
@@ -609,7 +609,7 @@ export default function ScheduleDetailsScreen() {
               </View>
 
               <View style={[styles.card, styles.dateTimeCard]}>
-                <Clock size={20} color="#19587A" />
+                <Clock size={22} color="#19587A" />
                 <View style={styles.dateTimeTextCol}>
                   <Text style={styles.metricLabel}>HORÁRIO</Text>
                   <Text style={styles.metricValue}>{formattedTimeRange}</Text>
@@ -621,7 +621,7 @@ export default function ScheduleDetailsScreen() {
             <View style={styles.row}>
               <View style={[styles.card, styles.infoCard]}>
                 <View style={styles.infoCardHeader}>
-                  <Building2 size={15} color="#667085" />
+                  <Building2 size={18} color="#667085" />
                   <Text style={styles.infoCardLabel}>TIPO DE ATENDIMENTO</Text>
                 </View>
                 <Text style={styles.infoCardValue}>
@@ -634,7 +634,7 @@ export default function ScheduleDetailsScreen() {
 
               <View style={[styles.card, styles.infoCard]}>
                 <View style={styles.infoCardHeader}>
-                  <MapPin size={15} color="#667085" />
+                  <MapPin size={18} color="#667085" />
                   <Text style={styles.infoCardLabel}>AMBIENTE</Text>
                 </View>
                 <Text style={styles.infoCardValue}>
@@ -1206,18 +1206,18 @@ const styles = StyleSheet.create({
   },
   infoCard: {
     flex: 1,
-    padding: 16,
+    padding: 20,
   },
   infoCardHeader: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 8,
     marginBottom: 8,
   },
   infoCardLabel: {
     fontSize: 11,
     fontWeight: "600",
-    color: "#64748B",
+    color: "#667085",
     letterSpacing: 0.5,
     textTransform: "uppercase",
   },
