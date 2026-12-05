@@ -1,6 +1,6 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { ArrowRight, CalendarDays } from "lucide-react-native";
+import { ArrowRight, CalendarDays, PackageOpen } from "lucide-react-native";
 import { Path, Svg } from "react-native-svg";
 
 type Plan = {
@@ -76,11 +76,28 @@ export default function OverviewCardPackageStatus({
   if (!actualPlan) {
     return (
       <View style={styles.emptyCard}>
-        <Text style={styles.emptyTitle}>Status do plano</Text>
-        <Text style={styles.emptyText}>Você não possui plano ativo</Text>
-        <Pressable style={styles.emptyButton} onPress={onPackages}>
-          <Text style={styles.emptyButtonText}>Ver planos</Text>
-        </Pressable>
+        <View style={styles.emptyHeader}>
+          <View style={styles.emptyIcon}>
+            <PackageOpen size={20} color="#0f567f" />
+          </View>
+          <View style={styles.emptyHeading}>
+            <Text style={styles.emptyTitle}>Status do plano</Text>
+            <Text style={styles.emptyStatus}>Nenhum plano ativo</Text>
+          </View>
+        </View>
+        <Text style={styles.emptyText}>
+          Escolha um plano para liberar agendamentos e acompanhar suas aulas.
+        </Text>
+        {onPackages ? (
+          <Pressable
+            style={styles.emptyButton}
+            onPress={onPackages}
+            accessibilityRole="button"
+          >
+            <Text style={styles.emptyButtonText}>Ver planos</Text>
+            <ArrowRight size={17} color="#ffffff" />
+          </Pressable>
+        ) : null}
       </View>
     );
   }
@@ -236,37 +253,63 @@ const styles = StyleSheet.create({
   },
   emptyCard: {
     backgroundColor: "#ffffff",
+    borderColor: "#D8E5EE",
     borderRadius: 14,
-    padding: 16,
+    borderWidth: 1,
+    gap: 12,
+    padding: 18,
     shadowColor: "#001f33",
-    shadowOpacity: 0.09,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 2,
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 1,
     width: "100%",
   },
+  emptyHeader: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 12,
+  },
+  emptyIcon: {
+    alignItems: "center",
+    backgroundColor: "#E8F2F8",
+    borderRadius: 22,
+    height: 44,
+    justifyContent: "center",
+    width: 44,
+  },
+  emptyHeading: {
+    flex: 1,
+    gap: 3,
+  },
   emptyTitle: {
-    color: "#173a52",
-    fontSize: 17,
+    color: "#64748B",
+    fontSize: 12,
     fontWeight: "700",
-    marginBottom: 8,
+  },
+  emptyStatus: {
+    color: "#173A52",
+    fontSize: 16,
+    fontWeight: "800",
   },
   emptyText: {
-    color: "#39596f",
-    fontSize: 16,
-    marginBottom: 12,
+    color: "#475569",
+    fontSize: 13,
+    lineHeight: 19,
   },
   emptyButton: {
-    alignSelf: "flex-start",
-    backgroundColor: "#184763",
-    borderColor: "#b8d2e7",
+    alignItems: "center",
+    alignSelf: "stretch",
+    backgroundColor: "#0F567F",
     borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    flexDirection: "row",
+    gap: 8,
+    height: 44,
+    justifyContent: "center",
+    marginTop: 2,
   },
   emptyButtonText: {
-    color: "#f0f6fb",
+    color: "#ffffff",
     fontWeight: "700",
   },
 });
