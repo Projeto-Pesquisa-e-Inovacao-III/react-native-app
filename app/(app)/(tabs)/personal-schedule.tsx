@@ -339,11 +339,11 @@ export default function PersonalWeeklyScheduleScreen() {
       setSelectedEvent(null);
       const res = await queryClient.fetchQuery({
         queryKey: queryKeys.appointmentDetails(id),
-        queryFn: () => findAppointmentById(id),
+        queryFn: async () => (await findAppointmentById(id)).data,
         staleTime: 30_000,
       });
       setRescheduleId(id);
-      setRescheduleData(res.data);
+      setRescheduleData(res);
     } catch (err: any) {
       setErrorInfo({
         title: "Erro ao carregar dados",

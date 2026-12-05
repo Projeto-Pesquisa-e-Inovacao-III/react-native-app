@@ -630,10 +630,10 @@ export default function CheckScheduleScreen() {
     try {
       const res = await queryClient.fetchQuery({
         queryKey: queryKeys.appointmentDetails(id),
-        queryFn: () => findAppointmentById(id),
+        queryFn: async () => (await findAppointmentById(id)).data,
         staleTime: 30_000,
       });
-      setRescheduleAppointmentData(res.data);
+      setRescheduleAppointmentData(res);
       setRescheduleTargetId(id);
       setIsRescheduleModalOpen(true);
     } catch (err: any) {

@@ -408,13 +408,13 @@ export default function OverviewScreen({
         calendarEventIds.map((id) =>
           queryClient.fetchQuery({
             queryKey: queryKeys.appointmentDetails(id),
-            queryFn: () => findAppointmentById(id),
+            queryFn: async () => (await findAppointmentById(id)).data,
             staleTime: 60_000,
           })
         )
       );
       return responses
-        .map((response) => normalizeAppointment(response.data))
+        .map((response) => normalizeAppointment(response))
         .filter((item): item is AppointmentItem => item !== null);
     },
     enabled:
@@ -620,10 +620,10 @@ export default function OverviewScreen({
               try {
                 const res = await queryClient.fetchQuery({
                   queryKey: queryKeys.appointmentDetails(id),
-                  queryFn: () => findAppointmentById(id),
+                  queryFn: async () => (await findAppointmentById(id)).data,
                   staleTime: 60_000,
                 });
-                return normalizeAppointment(res.data);
+                return normalizeAppointment(res);
               } catch {
                 return null;
               }
@@ -1019,7 +1019,10 @@ export default function OverviewScreen({
             setPopupModalVisible(false);
             router.push({
               pathname: "/(app)/(tabs)/schedule-details",
-              params: { id: String(item.agendamentoId ?? item.id) },
+              params: {
+                id: String(item.agendamentoId ?? item.id),
+                returnTo: "home",
+              },
             });
           }}
           onNewEvent={() => {
