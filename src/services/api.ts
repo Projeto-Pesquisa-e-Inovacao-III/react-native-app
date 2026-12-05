@@ -111,7 +111,10 @@ export function triggerUnauthorized() {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response && error.response.status === 401) {
+    if (
+      error.response &&
+      (error.response.status === 401 || error.response.status === 403)
+    ) {
       const url: string = error.response.config?.url ?? '';
       const isException = exceptions.some((path) => url.includes(path));
 

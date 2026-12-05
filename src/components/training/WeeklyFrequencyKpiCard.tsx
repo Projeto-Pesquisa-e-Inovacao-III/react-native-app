@@ -22,7 +22,7 @@ export default function WeeklyFrequencyKpiCard({
         <View style={styles.iconBox}>
           <CalendarCheck size={18} color="#093A5D" />
         </View>
-        <Text style={styles.label}>FREQUÊNCIA SEMANAL</Text>
+        <Text style={styles.label}>FREQUÊNCIA SEMANAL DE AGENDAMENTOS</Text>
       </View>
       <Text style={styles.value}>
         {formatter.format(frequenciaSemanal)}{' '}

@@ -339,6 +339,7 @@ export default function AnamnesisScreen() {
                   <TextInput
                     style={styles.textInput}
                     placeholder="Ex: 175"
+                    placeholderTextColor="#94A3B8"
                     keyboardType="numeric"
                     maxLength={3}
                     value={height}
@@ -360,6 +361,7 @@ export default function AnamnesisScreen() {
                   <TextInput
                     style={styles.textInput}
                     placeholder="Ex: 72.5"
+                    placeholderTextColor="#94A3B8"
                     keyboardType="decimal-pad"
                     maxLength={5}
                     value={weight}
@@ -600,6 +602,7 @@ export default function AnamnesisScreen() {
               <TextInput
                 style={styles.textArea}
                 placeholder="Alergias, medicamentos, cirurgias passadas..."
+                placeholderTextColor="#94A3B8"
                 multiline
                 numberOfLines={3}
                 value={healthObservations}
@@ -617,6 +620,7 @@ export default function AnamnesisScreen() {
               <TextInput
                 style={styles.textArea}
                 placeholder="Horários de trabalho, sono, alimentação, estresse..."
+                placeholderTextColor="#94A3B8"
                 multiline
                 numberOfLines={3}
                 value={dailyRoutine}

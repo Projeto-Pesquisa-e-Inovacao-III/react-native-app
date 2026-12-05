@@ -7,7 +7,7 @@ describe('WeeklyFrequencyKpiCard', () => {
   it('formats weekly frequency in pt-BR and renders default 90-day subtitle', async () => {
     await render(<WeeklyFrequencyKpiCard frequenciaSemanal={2.5} />);
 
-    expect(screen.getByText('FREQUÊNCIA SEMANAL')).toBeOnTheScreen();
+    expect(screen.getByText('FREQUÊNCIA SEMANAL DE AGENDAMENTOS')).toBeOnTheScreen();
     expect(screen.getByText(/2,5\s+treinos\/sem/)).toBeOnTheScreen();
     expect(screen.getByText('Últimos 90 dias')).toBeOnTheScreen();
   });
