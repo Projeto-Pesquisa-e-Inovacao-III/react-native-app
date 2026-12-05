@@ -28,7 +28,7 @@ import {
   X,
 } from "lucide-react-native";
 import { BlurTargetView, BlurView } from "expo-blur";
-import LinearGradient from "react-native-linear-gradient";
+import { LinearGradient } from "expo-linear-gradient";
 import { Calendar as CalendarView, LocaleConfig } from "react-native-calendars";
 import {
   disabledPersonalDays,
