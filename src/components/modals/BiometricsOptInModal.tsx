@@ -35,7 +35,11 @@ export default function BiometricsOptInModal({
   }
 
   const isFace = biometricType === 'facial';
-  const label = isFace ? 'Face ID / Reconhecimento Facial' : 'Impressão Digital';
+  const label = isFace
+    ? 'Face ID / Reconhecimento Facial'
+    : biometricType === 'fingerprint'
+      ? 'Impressão Digital'
+      : 'Biometria do dispositivo';
 
   return (
     <Modal

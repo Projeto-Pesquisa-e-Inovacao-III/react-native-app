@@ -136,9 +136,13 @@ export default function LoginRoute() {
     setLoading(true);
 
     try {
-      const success = await login(loginInfo.email.trim(), loginInfo.password);
-      if (success) {
-        if (isBiometricsSupported && isBiometricsEnrolled && !isBiometricsEnabled) {
+      const result = await login(loginInfo.email.trim(), loginInfo.password);
+      if (result.success) {
+        if (
+          isBiometricsSupported &&
+          isBiometricsEnrolled &&
+          (!isBiometricsEnabled || result.biometricAccountChanged)
+        ) {
           setPendingCredentials({
             email: loginInfo.email.trim(),
             pass: loginInfo.password,
@@ -302,7 +306,11 @@ export default function LoginRoute() {
                   </View>
                   <View style={styles.biometricTextWrapper}>
                     <Text style={styles.biometricTitle}>
-                      {biometricType === 'facial' ? 'Entrar com Face ID' : 'Entrar com Digital'}
+                      {biometricType === 'facial'
+                        ? 'Entrar com Face ID'
+                        : biometricType === 'fingerprint'
+                          ? 'Entrar com Digital'
+                          : 'Entrar com Biometria'}
                     </Text>
                     {savedBiometricEmail ? (
                       <Text style={styles.biometricSubtitle} numberOfLines={1}>

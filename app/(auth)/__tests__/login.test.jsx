@@ -58,12 +58,15 @@ const router = { push: jest.fn(), replace: jest.fn() };
 const login = jest.fn();
 
 describe("LoginRoute", () => {
-  beforeEach(async () => {
+  function renderLogin(authValues = {}) {
+    useAuth.mockReturnValue({ login, ...authValues });
+    return render(<LoginRoute />);
+  }
+
+  beforeEach(() => {
     jest.clearAllMocks();
     useRouter.mockReturnValue(router);
-    useAuth.mockReturnValue({ login });
     jest.spyOn(Alert, "alert").mockImplementation(() => {});
-    await render(<LoginRoute />);
   });
 
   afterEach(() => {
@@ -71,6 +74,7 @@ describe("LoginRoute", () => {
   });
 
   test("deve exibir os campos e o botão de entrada quando a tela é carregada", () => {
+    renderLogin();
     expect(screen.getByText("Bem-vindo")).toBeOnTheScreen();
     expect(screen.getByPlaceholderText("seu@email.com")).toBeOnTheScreen();
     expect(screen.getByPlaceholderText("Sua senha")).toBeOnTheScreen();
@@ -78,6 +82,7 @@ describe("LoginRoute", () => {
   });
 
   test("deve exibir validação quando o usuário tenta entrar com campos vazios", async () => {
+    renderLogin();
     await fireEvent.press(screen.getByText("Entrar"));
 
     expect(await screen.findByText("Campos obrigatórios")).toBeOnTheScreen();
@@ -86,7 +91,8 @@ describe("LoginRoute", () => {
   });
 
   test("deve autenticar e redirecionar quando as credenciais são válidas", async () => {
-    login.mockResolvedValueOnce(true);
+    renderLogin();
+    login.mockResolvedValueOnce({ success: true, biometricAccountChanged: false });
 
     await fireEvent.changeText(screen.getByPlaceholderText("seu@email.com"), " user@example.com ");
     await fireEvent.changeText(screen.getByPlaceholderText("Sua senha"), "Password123!");
@@ -98,7 +104,40 @@ describe("LoginRoute", () => {
     });
   });
 
+  test("deve oferecer biometria ao entrar em uma conta diferente da vinculada", async () => {
+    renderLogin({
+      isBiometricsSupported: true,
+      isBiometricsEnrolled: true,
+      isBiometricsEnabled: true,
+      biometricType: "fingerprint",
+      savedBiometricEmail: "usuario-a@example.com",
+      loginWithBiometrics: jest.fn().mockResolvedValue({ success: false }),
+      enableBiometrics: jest.fn().mockResolvedValue(true),
+    });
+    login.mockResolvedValueOnce({ success: true, biometricAccountChanged: true });
+
+    await fireEvent.changeText(screen.getByPlaceholderText("seu@email.com"), "usuario-b@example.com");
+    await fireEvent.changeText(screen.getByPlaceholderText("Sua senha"), "Password123!");
+    await fireEvent.press(screen.getByText("Entrar"));
+
+    expect(await screen.findByText("Ativar Login por Biometria?")).toBeOnTheScreen();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  test("deve exibir o rótulo de impressão digital no atalho biométrico", () => {
+    renderLogin({
+      isBiometricsEnabled: true,
+      biometricType: "fingerprint",
+      savedBiometricEmail: "usuario@example.com",
+      loginWithBiometrics: jest.fn().mockResolvedValue({ success: false }),
+    });
+
+    expect(screen.getByText("Entrar com Digital")).toBeOnTheScreen();
+    expect(screen.queryByText("Entrar com Face ID")).toBeNull();
+  });
+
   test("deve exibir erro quando a autenticação falha", async () => {
+    renderLogin();
     login.mockRejectedValueOnce({
       response: { data: { message: "Credenciais inválidas." } },
     });
@@ -113,6 +152,7 @@ describe("LoginRoute", () => {
   });
 
   test("deve navegar para recuperação de senha quando o link é pressionado", async () => {
+    renderLogin();
     await fireEvent.press(screen.getByText("Esqueceu sua senha?"));
 
     expect(router.push).toHaveBeenCalledWith("/(auth)/forgot-password");

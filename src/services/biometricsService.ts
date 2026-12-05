@@ -26,6 +26,13 @@ const BIOMETRIC_PASSWORD_KEY = 'csf_biometric_password';
 const BIOMETRIC_NAME_KEY = 'csf_biometric_name';
 
 function resolveBiometricType(types: LocalAuthentication.AuthenticationType[]): BiometricType {
+  if (Platform.OS === 'android') {
+    if (types.includes(LocalAuthentication.AuthenticationType.FINGERPRINT)) {
+      return 'fingerprint';
+    }
+    return types.length > 0 ? 'biometrics' : null;
+  }
+
   if (types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION)) {
     return 'facial';
   }
@@ -280,6 +287,26 @@ export async function updateSavedBiometricPassword(newPassword: string): Promise
     devWarn('[BiometricsService] Erro ao atualizar senha biométrica:', error);
     return false;
   }
+}
+
+/**
+ * Keeps biometric credentials tied to the account that just logged in.
+ * Returns true when credentials for a different account were removed.
+ */
+export async function syncBiometricCredentialsAfterPasswordLogin(
+  email: string,
+  password: string
+): Promise<boolean> {
+  const savedEmail = await getSavedBiometricEmail();
+  if (!savedEmail) return false;
+
+  if (savedEmail.trim().toLowerCase() !== email.trim().toLowerCase()) {
+    await clearBiometricCredentials();
+    return true;
+  }
+
+  await updateSavedBiometricPassword(password);
+  return false;
 }
 
 /**

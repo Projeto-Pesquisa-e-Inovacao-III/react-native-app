@@ -1,5 +1,6 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 import {
   isBiometricsSupported,
   isBiometricsEnrolled,
@@ -12,6 +13,7 @@ import {
   getSavedBiometricEmail,
   getSavedBiometricName,
   updateSavedBiometricPassword,
+  syncBiometricCredentialsAfterPasswordLogin,
   clearBiometricCredentials,
 } from '../biometricsService';
 
@@ -92,11 +94,17 @@ describe('biometricsService', () => {
 
   describe('getBiometricType', () => {
     it('deve identificar Face ID / Reconhecimento Facial', async () => {
-      (LocalAuthentication.supportedAuthenticationTypesAsync as jest.Mock).mockResolvedValue([
-        LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION,
-      ]);
-      const type = await getBiometricType();
-      expect(type).toBe('facial');
+      const originalOS = Platform.OS;
+      Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+      try {
+        (LocalAuthentication.supportedAuthenticationTypesAsync as jest.Mock).mockResolvedValue([
+          LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION,
+        ]);
+        const type = await getBiometricType();
+        expect(type).toBe('facial');
+      } finally {
+        Object.defineProperty(Platform, 'OS', { value: originalOS, configurable: true });
+      }
     });
 
     it('deve identificar Impressão Digital', async () => {
@@ -105,6 +113,35 @@ describe('biometricsService', () => {
       ]);
       const type = await getBiometricType();
       expect(type).toBe('fingerprint');
+    });
+
+    it('prioriza impressão digital no Android mesmo se o aparelho também informar reconhecimento facial', async () => {
+      const originalOS = Platform.OS;
+      Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+      try {
+        (LocalAuthentication.supportedAuthenticationTypesAsync as jest.Mock).mockResolvedValue([
+          LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION,
+          LocalAuthentication.AuthenticationType.FINGERPRINT,
+        ]);
+        const type = await getBiometricType();
+        expect(type).toBe('fingerprint');
+      } finally {
+        Object.defineProperty(Platform, 'OS', { value: originalOS, configurable: true });
+      }
+    });
+
+    it('usa o rótulo genérico de biometria no Android quando o tipo informado não é impressão digital', async () => {
+      const originalOS = Platform.OS;
+      Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+      try {
+        (LocalAuthentication.supportedAuthenticationTypesAsync as jest.Mock).mockResolvedValue([
+          LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION,
+        ]);
+        const type = await getBiometricType();
+        expect(type).toBe('biometrics');
+      } finally {
+        Object.defineProperty(Platform, 'OS', { value: originalOS, configurable: true });
+      }
     });
 
     it('deve retornar biometrics genérico quando há outro tipo não específico', async () => {
@@ -176,6 +213,37 @@ describe('biometricsService', () => {
 
       const creds = await getBiometricCredentials();
       expect(creds?.password).toBe('nova_senha_123');
+    });
+
+    it('remove as credenciais biométricas quando outro email entra na conta', async () => {
+      await saveBiometricCredentials({
+        email: 'usuario-a@teste.com',
+        password: 'senha-a',
+        name: 'Usuário A',
+      });
+
+      const accountChanged = await syncBiometricCredentialsAfterPasswordLogin(
+        'usuario-b@teste.com',
+        'senha-b'
+      );
+
+      expect(accountChanged).toBe(true);
+      expect(await hasSavedBiometrics()).toBe(false);
+    });
+
+    it('mantém a biometria e atualiza a senha ao entrar novamente na mesma conta', async () => {
+      await saveBiometricCredentials({
+        email: 'usuario-a@teste.com',
+        password: 'senha-antiga',
+      });
+
+      const accountChanged = await syncBiometricCredentialsAfterPasswordLogin(
+        ' USUARIO-A@TESTE.COM ',
+        'senha-atualizada'
+      );
+
+      expect(accountChanged).toBe(false);
+      expect((await getBiometricCredentials())?.password).toBe('senha-atualizada');
     });
 
     it('deve limpar todas as credenciais ao desativar a biometria', async () => {

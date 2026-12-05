@@ -14,7 +14,10 @@ type AuthContextType = {
   isAuthenticated: boolean;
   ativoAnamnese?: boolean;
   isLoading: boolean;
-  login: (email: string, pass: string) => Promise<boolean>;
+  login: (email: string, pass: string) => Promise<{
+    success: boolean;
+    biometricAccountChanged: boolean;
+  }>;
   logout: () => Promise<void>;
   refreshAuth: () => Promise<void>;
   // Biometria
@@ -117,7 +120,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [checkAuth, refreshBiometricsStatus, queryClient]);
 
-  const login = useCallback(async (email: string, pass: string): Promise<boolean> => {
+  const login = useCallback(async (
+    email: string,
+    pass: string
+  ): Promise<{ success: boolean; biometricAccountChanged: boolean }> => {
     const res = await userService.login(email, pass);
     if (res.status === 200) {
       const token = typeof res.data?.token === 'string' ? res.data.token : null;
@@ -126,17 +132,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       await checkAuth();
 
-      // Se a biometria já estiver ativa para este email, atualiza a senha salva
-      if (isBiometricsEnabled) {
-        const savedEmail = await biometricsService.getSavedBiometricEmail();
-        if (savedEmail && savedEmail.toLowerCase() === email.trim().toLowerCase()) {
-          await biometricsService.updateSavedBiometricPassword(pass);
-        }
+      const biometricAccountChanged =
+        await biometricsService.syncBiometricCredentialsAfterPasswordLogin(email, pass);
+      if (biometricAccountChanged) {
+        await refreshBiometricsStatus();
       }
-      return true;
+      return { success: true, biometricAccountChanged };
     }
-    return false;
-  }, [checkAuth, isBiometricsEnabled]);
+    return { success: false, biometricAccountChanged: false };
+  }, [checkAuth, refreshBiometricsStatus]);
 
   const logout = useCallback(async (): Promise<void> => {
     try {
@@ -291,7 +295,7 @@ const defaultAuthContext: AuthContextType = {
   roles: [],
   isAuthenticated: false,
   isLoading: false,
-  login: async () => false,
+  login: async () => ({ success: false, biometricAccountChanged: false }),
   logout: async () => {},
   refreshAuth: async () => {},
   isBiometricsSupported: false,
