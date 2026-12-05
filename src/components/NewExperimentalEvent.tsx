@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   ActivityIndicator,
+  Animated,
   Modal,
   Pressable,
   ScrollView,
@@ -26,6 +27,8 @@ import {
   CalendarCheck,
   X,
 } from "lucide-react-native";
+import { BlurTargetView, BlurView } from "expo-blur";
+import LinearGradient from "react-native-linear-gradient";
 import { Calendar as CalendarView, LocaleConfig } from "react-native-calendars";
 import {
   disabledPersonalDays,
@@ -209,6 +212,9 @@ function NewExperimentalEventContent({
   const [dayStripStartDate, setDayStripStartDate] = useState(getTomorrowDateString());
   const [isDatePickerVisible, setIsDatePickerVisible] = useState(false);
   const dayStripScrollRef = useRef<ScrollViewInstance | null>(null);
+  const daysBlurTargetRef = useRef<ComponentRef<typeof View> | null>(null);
+  const [hasScrolledDays, setHasScrolledDays] = useState(false);
+  const daysHintOpacity = useRef(new Animated.Value(1)).current;
   const [period, setPeriod] = useState<TimePeriod>("MANHÃ");
   const [startHour, setStartHour] = useState("");
   const [dynamicSchedules, setDynamicSchedules] = useState<TimeSlot[]>([]);
@@ -471,6 +477,23 @@ function NewExperimentalEventContent({
 
     return () => cancelAnimationFrame(frame);
   }, [date, upcomingDays]);
+
+  useEffect(() => {
+    if (step === 2) {
+      setHasScrolledDays(false);
+    }
+  }, [step]);
+
+  useEffect(() => {
+    const animation = Animated.timing(daysHintOpacity, {
+      toValue: hasScrolledDays ? 0 : 1,
+      duration: hasScrolledDays ? 280 : 360,
+      useNativeDriver: true,
+    });
+
+    animation.start();
+    return () => animation.stop();
+  }, [daysHintOpacity, hasScrolledDays]);
 
   const calendarMarkedDates = useMemo(() => {
     const marked: Record<string, {
@@ -959,30 +982,68 @@ function NewExperimentalEventContent({
               <Text style={styles.readonlyDateText}>{date ? formatDate(date) : "Selecione uma data"}</Text>
               <Calendar size={18} color="#0f567f" />
             </TouchableOpacity>
-            <ScrollView
-              ref={dayStripScrollRef}
-              horizontal
-              showsHorizontalScrollIndicator
-              contentContainerStyle={styles.daysRow}
-            >
-              {upcomingDays.map((item) => {
-                const sel = date === item.fullDate;
-                return (
-                  <Pressable
-                    key={item.fullDate}
-                    style={[styles.dayCard, sel && styles.dayCardSelected, item.isDisabled && styles.dayCardDisabled]}
-                    onPress={() => !item.isDisabled && setDate(item.fullDate)}
-                    disabled={item.isDisabled}
-                  >
-                    <Text style={[styles.dayWeekText, sel && styles.daySelectedText, item.isDisabled && styles.dayDisabledText]}>{item.weekDay}</Text>
-                    <Text style={[styles.dayNumberText, sel && styles.daySelectedText, item.isDisabled && styles.dayDisabledText]}>{item.dayNumber}</Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-            <View style={styles.daysScrollHint}>
-              <Text style={styles.daysScrollHintText}>Deslize para ver mais dias</Text>
-              <ChevronRight size={14} color="#678193" />
+            <View style={styles.daysScrollContainer}>
+              <BlurTargetView ref={daysBlurTargetRef} style={styles.daysBlurTarget}>
+                <ScrollView
+                  ref={dayStripScrollRef}
+                  horizontal
+                  showsHorizontalScrollIndicator
+                  contentContainerStyle={styles.daysRow}
+                  onScrollBeginDrag={() => setHasScrolledDays(true)}
+                  onScroll={(event) => {
+                    if (!hasScrolledDays && event.nativeEvent.contentOffset.x > 0) {
+                      setHasScrolledDays(true);
+                    }
+                  }}
+                  scrollEventThrottle={16}
+                >
+                  {upcomingDays.map((item) => {
+                    const sel = date === item.fullDate;
+                    return (
+                      <Pressable
+                        key={item.fullDate}
+                        style={[styles.dayCard, sel && styles.dayCardSelected, item.isDisabled && styles.dayCardDisabled]}
+                        onPress={() => !item.isDisabled && setDate(item.fullDate)}
+                        disabled={item.isDisabled}
+                      >
+                        <Text style={[styles.dayWeekText, sel && styles.daySelectedText, item.isDisabled && styles.dayDisabledText]}>{item.weekDay}</Text>
+                        <Text style={[styles.dayNumberText, sel && styles.daySelectedText, item.isDisabled && styles.dayDisabledText]}>{item.dayNumber}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </BlurTargetView>
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.daysArrowHint,
+                  {
+                    opacity: daysHintOpacity,
+                    transform: [{
+                      translateX: daysHintOpacity.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [10, 0],
+                      }),
+                    }],
+                  },
+                ]}
+              >
+                <BlurView
+                  blurTarget={daysBlurTargetRef}
+                  blurMethod="dimezisBlurViewSdk31Plus"
+                  intensity={10}
+                  tint="light"
+                  style={StyleSheet.absoluteFill}
+                />
+                <LinearGradient
+                  colors={["#f4f8fb", "rgba(244,248,251,0.72)", "rgba(244,248,251,0)"]}
+                  locations={[0, 0.55, 1]}
+                  start={{ x: 0, y: 0.5 }}
+                  end={{ x: 1, y: 0.5 }}
+                  style={StyleSheet.absoluteFill}
+                />
+                <ChevronRight size={24} color="#0f567f" strokeWidth={2.5} />
+              </Animated.View>
             </View>
 
             {/* Class type */}
@@ -1414,9 +1475,20 @@ const styles = StyleSheet.create({
   datePickerTitle: { color: "#173a52", fontSize: 17, fontWeight: "800" },
   datePickerSelectedDate: { color: "#587386", fontSize: 13, marginBottom: 8 },
 
+  daysScrollContainer: { position: "relative" },
+  daysBlurTarget: { width: "100%" },
   daysRow: { gap: 8, paddingVertical: 6, paddingRight: 8, marginBottom: 2 },
-  daysScrollHint: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2, marginBottom: 8 },
-  daysScrollHintText: { color: "#678193", fontSize: 11 },
+  daysArrowHint: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    width: 64,
+    alignItems: "flex-end",
+    justifyContent: "center",
+    overflow: "hidden",
+    paddingRight: 6,
+  },
   dayCard: { width: 58, paddingVertical: 10, borderWidth: 1, borderColor: "#c8d9e5", borderRadius: 12, alignItems: "center", backgroundColor: "#fff" },
   dayCardSelected: { backgroundColor: "#0f567f", borderColor: "#0f567f" },
   dayCardDisabled: { backgroundColor: "#f1f5f9", borderColor: "#e2e8f0" },
