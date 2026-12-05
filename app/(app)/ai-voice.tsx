@@ -74,7 +74,7 @@ const WaveformBar = memo(function WaveformBar({
 });
 
 const BAR_BASE_HEIGHTS = [28, 44, 60, 36, 52, 40, 24];
-const ANDROID_SILENCE_TIMEOUT_MS = 2_000;
+const ANDROID_SILENCE_TIMEOUT_MS = 3_000;
 
 export default function AiVoiceScreen() {
   const router = useRouter();
