@@ -105,7 +105,7 @@ describe("ScheduleDetailsScreen", () => {
     beforeEach(async () => {
       findAppointmentById.mockResolvedValue({ data: appointment });
       appointmentAtCalendar.mockResolvedValue({ data: [] });
-      getAppointmentResumes.mockResolvedValue({ data: { content: [] } });
+      getAppointmentResumes.mockResolvedValue({ data: { content: [{ id: 12 }] } });
       await renderScreen();
       await waitFor(() => expect(screen.getByText("Detalhes do agendamento")).toBeOnTheScreen());
     });
@@ -119,6 +119,28 @@ describe("ScheduleDetailsScreen", () => {
         expect(getOrCreateTrainingRecommendation).toHaveBeenCalledWith(4),
       );
     });
+  });
+
+  it("explica o requisito quando o aluno não tem agendamentos concluídos", async () => {
+    findAppointmentById.mockResolvedValue({ data: appointment });
+    appointmentAtCalendar.mockResolvedValue({ data: [] });
+    getAppointmentResumes.mockResolvedValue({ data: { content: [] } });
+    await renderScreen();
+
+    const aiButton = await screen.findByRole("button", {
+      name: /Treino personalizado com IA/,
+    });
+
+    expect(
+      screen.getByText("O aluno precisa ter concluído ao menos um agendamento"),
+    ).toBeOnTheScreen();
+
+    await fireEvent.press(aiButton);
+
+    expect(
+      await screen.findByText(/Requisito para recomendações/),
+    ).toBeOnTheScreen();
+    expect(getOrCreateTrainingRecommendation).not.toHaveBeenCalled();
   });
 
   it.each(["APROVADO", "PENDENTE_PERSONAL_CONCLUIR"])(
@@ -139,27 +161,29 @@ describe("ScheduleDetailsScreen", () => {
     },
   );
 
-  it("mantém o botão de treino visível e desabilitado enquanto aguarda aprovação", async () => {
+  it("mantém o botão de treino indisponível até a aprovação", async () => {
     findAppointmentById.mockResolvedValue({
       data: { ...appointment, status: "PENDENTE_PERSONAL_APROVACAO" },
     });
     appointmentAtCalendar.mockResolvedValue({ data: [] });
+    getAppointmentResumes.mockResolvedValue({ data: { content: [{ id: 12 }] } });
     await renderScreen();
 
     const aiButton = await screen.findByRole("button", {
       name: /Treino personalizado com IA/,
     });
 
-    expect(aiButton.props.accessibilityState).toEqual({ disabled: true });
+    expect(aiButton.props.accessibilityState.disabled).toBe(false);
+    expect(
+      screen.getByText("Disponível após aprovar este agendamento"),
+    ).toBeOnTheScreen();
 
     await fireEvent.press(aiButton);
 
     expect(getOrCreateTrainingRecommendation).not.toHaveBeenCalled();
     expect(
-      screen.queryByText(
-        "A recomendação personalizada poderá ser gerada depois que este agendamento for aprovado.",
-      ),
-    ).not.toBeOnTheScreen();
+      await screen.findByText(/Agendamento pendente/),
+    ).toBeOnTheScreen();
   });
 
   it("exibe os dados do aluno quando a resposta pendente usa campos no nível raiz", async () => {
