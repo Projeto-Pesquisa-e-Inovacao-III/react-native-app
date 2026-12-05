@@ -1031,7 +1031,7 @@ function NewExperimentalEventContent({
                 <BlurView
                   blurTarget={daysBlurTargetRef}
                   blurMethod="dimezisBlurViewSdk31Plus"
-                  intensity={10}
+                  intensity={20}
                   tint="light"
                   style={StyleSheet.absoluteFill}
                 />
