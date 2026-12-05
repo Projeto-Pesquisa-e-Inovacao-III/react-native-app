@@ -9,6 +9,7 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  type ScrollViewInstance,
 } from "react-native";
 import {
   UserPlus,
@@ -23,7 +24,9 @@ import {
   Activity,
   Sparkles,
   CalendarCheck,
+  X,
 } from "lucide-react-native";
+import { Calendar as CalendarView, LocaleConfig } from "react-native-calendars";
 import {
   disabledPersonalDays,
   getPersonalList,
@@ -151,6 +154,18 @@ const WEEKDAY_PT: Record<number, string> = {
   6: "sabado",
 };
 
+LocaleConfig.locales["pt-br"] = {
+  monthNames: [
+    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+  ],
+  monthNamesShort: ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"],
+  dayNames: ["Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"],
+  dayNamesShort: ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"],
+  today: "Hoje",
+};
+LocaleConfig.defaultLocale = "pt-br";
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function NewExperimentalEvent(props: Props) {
@@ -191,6 +206,9 @@ function NewExperimentalEventContent({
   const [disabledWeekdays, setDisabledWeekdays] = useState<string[]>([]);
   const [classType, setClassType] = useState<ClassType>("PRESENCIAL");
   const [date, setDate] = useState(getTomorrowDateString());
+  const [dayStripStartDate, setDayStripStartDate] = useState(getTomorrowDateString());
+  const [isDatePickerVisible, setIsDatePickerVisible] = useState(false);
+  const dayStripScrollRef = useRef<ScrollViewInstance | null>(null);
   const [period, setPeriod] = useState<TimePeriod>("MANHÃ");
   const [startHour, setStartHour] = useState("");
   const [dynamicSchedules, setDynamicSchedules] = useState<TimeSlot[]>([]);
@@ -294,6 +312,8 @@ function NewExperimentalEventContent({
       });
       setDescricao("Aula experimental de pilates");
       setDate(getTomorrowDateString());
+      setDayStripStartDate(getTomorrowDateString());
+      setIsDatePickerVisible(false);
       setStartHour("");
       setClassType("PRESENCIAL");
       setAddress({
@@ -419,9 +439,10 @@ function NewExperimentalEventContent({
 
   const upcomingDays = useMemo(() => {
     const days: { fullDate: string; dayNumber: number; weekDay: string; isDisabled: boolean }[] = [];
-    const base = new Date();
-    for (let i = 1; i <= 14; i++) {
-      const d = new Date(base.getTime() + i * 86400000);
+    const base = new Date(`${dayStripStartDate}T12:00:00`);
+    for (let i = 0; i < 30; i++) {
+      const d = new Date(base);
+      d.setDate(base.getDate() + i);
       const y = d.getFullYear();
       const m = String(d.getMonth() + 1).padStart(2, "0");
       const day = String(d.getDate()).padStart(2, "0");
@@ -435,7 +456,74 @@ function NewExperimentalEventContent({
       });
     }
     return days;
-  }, [disabledWeekdays]);
+  }, [dayStripStartDate, disabledWeekdays]);
+
+  useEffect(() => {
+    const selectedIndex = upcomingDays.findIndex((item) => item.fullDate === date);
+    if (selectedIndex < 0) return;
+
+    const frame = requestAnimationFrame(() => {
+      dayStripScrollRef.current?.scrollTo({
+        x: Math.max(0, (selectedIndex - 2) * 66),
+        animated: true,
+      });
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [date, upcomingDays]);
+
+  const calendarMarkedDates = useMemo(() => {
+    const marked: Record<string, {
+      disabled?: boolean;
+      disableTouchEvent?: boolean;
+      selected?: boolean;
+      selectedColor?: string;
+      selectedTextColor?: string;
+    }> = {};
+    const tomorrow = new Date();
+    tomorrow.setHours(0, 0, 0, 0);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+
+    for (let i = 0; i < 366; i++) {
+      const day = new Date(tomorrow);
+      day.setDate(tomorrow.getDate() + i);
+      const dateKey = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+      if (disabledWeekdays.includes(WEEKDAY_PT[day.getDay()])) {
+        marked[dateKey] = { disabled: true, disableTouchEvent: true };
+      }
+    }
+
+    if (date) {
+      marked[date] = {
+        ...marked[date],
+        selected: true,
+        selectedColor: "#0f567f",
+        selectedTextColor: "#ffffff",
+      };
+    }
+
+    return marked;
+  }, [date, disabledWeekdays]);
+
+  const handleCalendarDayPress = useCallback((day: { dateString: string }) => {
+    if (day.dateString < getTomorrowDateString()) return;
+
+    const selectedDay = new Date(`${day.dateString}T12:00:00`);
+    if (disabledWeekdays.includes(WEEKDAY_PT[selectedDay.getDay()])) return;
+
+    if (!upcomingDays.some((item) => item.fullDate === day.dateString)) {
+      const startDate = new Date(selectedDay);
+      startDate.setDate(startDate.getDate() - 14);
+      const tomorrow = new Date(`${getTomorrowDateString()}T12:00:00`);
+      if (startDate < tomorrow) startDate.setTime(tomorrow.getTime());
+      setDayStripStartDate(
+        `${startDate.getFullYear()}-${String(startDate.getMonth() + 1).padStart(2, "0")}-${String(startDate.getDate()).padStart(2, "0")}`
+      );
+    }
+
+    setDate(day.dateString);
+    setIsDatePickerVisible(false);
+  }, [disabledWeekdays, upcomingDays]);
 
   // ── Handlers ───────────────────────────────────────────────────────────────
   function updateStudent(field: keyof StudentData, value: string) {
@@ -861,10 +949,22 @@ function NewExperimentalEventContent({
 
             {/* Date */}
             <Text style={styles.sectionTitle}>Data da aula</Text>
-            <View style={styles.readonlyDate}>
+            <TouchableOpacity
+              style={styles.readonlyDate}
+              onPress={() => setIsDatePickerVisible(true)}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel={`Alterar data da aula. Data selecionada: ${formatDate(date)}`}
+            >
               <Text style={styles.readonlyDateText}>{date ? formatDate(date) : "Selecione uma data"}</Text>
-            </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.daysRow}>
+              <Calendar size={18} color="#0f567f" />
+            </TouchableOpacity>
+            <ScrollView
+              ref={dayStripScrollRef}
+              horizontal
+              showsHorizontalScrollIndicator
+              contentContainerStyle={styles.daysRow}
+            >
               {upcomingDays.map((item) => {
                 const sel = date === item.fullDate;
                 return (
@@ -880,6 +980,10 @@ function NewExperimentalEventContent({
                 );
               })}
             </ScrollView>
+            <View style={styles.daysScrollHint}>
+              <Text style={styles.daysScrollHintText}>Deslize para ver mais dias</Text>
+              <ChevronRight size={14} color="#678193" />
+            </View>
 
             {/* Class type */}
             <Text style={styles.sectionTitle}>Tipo de aula</Text>
@@ -1171,6 +1275,64 @@ function NewExperimentalEventContent({
         )}
       </ScrollView>
 
+      <Modal
+        visible={isDatePickerVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsDatePickerVisible(false)}
+      >
+        <View style={styles.datePickerOverlay}>
+          <Pressable
+            style={styles.datePickerBackdrop}
+            onPress={() => setIsDatePickerVisible(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Fechar calendário"
+          />
+          <View style={styles.datePickerDialog}>
+            <View style={styles.datePickerHeader}>
+              <View style={styles.datePickerTitleRow}>
+                <Calendar size={20} color="#0f567f" />
+                <Text style={styles.datePickerTitle}>Selecionar data</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setIsDatePickerVisible(false)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Fechar calendário"
+              >
+                <X size={20} color="#64748b" />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.datePickerSelectedDate}>
+              Data selecionada: {formatDate(date)}
+            </Text>
+            <CalendarView
+              current={date || getTomorrowDateString()}
+              minDate={getTomorrowDateString()}
+              markedDates={calendarMarkedDates}
+              onDayPress={handleCalendarDayPress}
+              disableAllTouchEventsForDisabledDays
+              enableSwipeMonths
+              theme={{
+                backgroundColor: "#ffffff",
+                calendarBackground: "#ffffff",
+                textSectionTitleColor: "#64748b",
+                selectedDayBackgroundColor: "#0f567f",
+                selectedDayTextColor: "#ffffff",
+                todayTextColor: "#f26430",
+                dayTextColor: "#173a52",
+                textDisabledColor: "#cbd5e1",
+                arrowColor: "#0f567f",
+                monthTextColor: "#173a52",
+                textDayFontWeight: "500",
+                textMonthFontWeight: "700",
+                textDayHeaderFontWeight: "600",
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
+
       <SuccessModal
         visible={successVisible}
         title="Aula experimental agendada!"
@@ -1242,10 +1404,19 @@ const styles = StyleSheet.create({
   personalDetail: { fontSize: 11, color: "#587386", marginTop: 2 },
   selectedText: { color: "#fff" },
 
-  readonlyDate: { minHeight: 46, borderWidth: 1, borderColor: "#c8d9e5", borderRadius: 10, backgroundColor: "#e9eff3", justifyContent: "center", paddingHorizontal: 12, marginBottom: 4 },
+  readonlyDate: { minHeight: 46, borderWidth: 1, borderColor: "#c8d9e5", borderRadius: 10, backgroundColor: "#e9eff3", flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, marginBottom: 4 },
   readonlyDateText: { color: "#173a52", fontWeight: "700" },
+  datePickerOverlay: { flex: 1, justifyContent: "center", alignItems: "center", padding: 16 },
+  datePickerBackdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0, 0, 0, 0.45)" },
+  datePickerDialog: { width: "100%", maxWidth: 400, backgroundColor: "#ffffff", borderRadius: 16, padding: 18, elevation: 8 },
+  datePickerHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 12 },
+  datePickerTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  datePickerTitle: { color: "#173a52", fontSize: 17, fontWeight: "800" },
+  datePickerSelectedDate: { color: "#587386", fontSize: 13, marginBottom: 8 },
 
-  daysRow: { gap: 8, paddingVertical: 6, marginBottom: 8 },
+  daysRow: { gap: 8, paddingVertical: 6, paddingRight: 8, marginBottom: 2 },
+  daysScrollHint: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2, marginBottom: 8 },
+  daysScrollHintText: { color: "#678193", fontSize: 11 },
   dayCard: { width: 58, paddingVertical: 10, borderWidth: 1, borderColor: "#c8d9e5", borderRadius: 12, alignItems: "center", backgroundColor: "#fff" },
   dayCardSelected: { backgroundColor: "#0f567f", borderColor: "#0f567f" },
   dayCardDisabled: { backgroundColor: "#f1f5f9", borderColor: "#e2e8f0" },
