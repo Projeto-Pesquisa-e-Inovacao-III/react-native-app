@@ -804,7 +804,8 @@ export default function CheckScheduleScreen() {
                   </View>
                 ) : null}
                 <TouchableOpacity style={styles.compactClearBtn} onPress={clearFilters} activeOpacity={0.7}>
-                  <Text style={styles.compactClearBtnText}>✕ Limpar</Text>
+                  <RefreshIcon size={12} color="#c6d4df" />
+                  <Text style={styles.compactClearBtnText}>Limpar</Text>
                 </TouchableOpacity>
               </ScrollView>
             </View>
@@ -1172,37 +1173,47 @@ const styles = StyleSheet.create({
   },
 
   compactFilterSummary: {
-    marginTop: 8,
-    paddingTop: 8,
+    marginTop: 10,
+    marginBottom: 10,
+    paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: '#273c50',
   },
   compactFilterChips: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
+    paddingRight: 4,
+    paddingBottom: 2,
   },
   compactChip: {
     backgroundColor: '#324d67',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#4b6986',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 16,
   },
   compactChipText: {
-    fontSize: 11,
-    color: '#cbd5e1',
-    fontWeight: '500',
+    fontSize: 12,
+    color: '#e2e8f0',
+    fontWeight: '600',
   },
   compactClearBtn: {
-    backgroundColor: '#ef4444',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#273c50',
+    borderWidth: 1,
+    borderColor: '#43617e',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
   },
   compactClearBtnText: {
-    fontSize: 11,
-    color: '#ffffff',
-    fontWeight: '700',
+    fontSize: 12,
+    color: '#c6d4df',
+    fontWeight: '600',
   },
 
   collapsibleContent: {
