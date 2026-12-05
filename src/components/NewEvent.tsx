@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
+  Animated,
   ActivityIndicator,
   Alert,
   Modal,
@@ -8,7 +9,9 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
+  type ScrollViewInstance,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -21,7 +24,12 @@ import {
   Home,
   Activity,
   Info,
+  X,
+  ChevronRight,
 } from "lucide-react-native";
+import { BlurTargetView, BlurView } from "expo-blur";
+import { LinearGradient } from "expo-linear-gradient";
+import { Calendar as CalendarView, LocaleConfig } from "react-native-calendars";
 import { useQueryClient } from "@tanstack/react-query";
 import { getPersonalList, insertAppointment, disabledPersonalDays, rescheduleAppointment } from "../constants/schedule";
 import { getPersonalHours } from "../constants/personal";
@@ -100,6 +108,28 @@ type NewEventProps = {
 
 type TimePeriod = "MANHÃ" | "TARDE" | "NOITE";
 type Address = NewEventPayload["address"];
+
+const WEEKDAY_PT_NAMES: Record<number, string> = {
+  0: "domingo",
+  1: "segunda",
+  2: "terca",
+  3: "quarta",
+  4: "quinta",
+  5: "sexta",
+  6: "sabado",
+};
+
+LocaleConfig.locales["pt-br"] = {
+  monthNames: [
+    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+  ],
+  monthNamesShort: ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"],
+  dayNames: ["Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"],
+  dayNamesShort: ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"],
+  today: "Hoje",
+};
+LocaleConfig.defaultLocale = "pt-br";
 
 const CLASS_TYPES: NewEventPayload["type"][] = [
   "PRESENCIAL",
@@ -250,6 +280,12 @@ function NewEventContent({
     }
     return getTomorrowDateString();
   });
+  const [dayStripStartDate, setDayStripStartDate] = useState(getTomorrowDateString);
+  const [isDatePickerVisible, setIsDatePickerVisible] = useState(false);
+  const dayStripScrollRef = useRef<ScrollViewInstance | null>(null);
+  const daysBlurTargetRef = useRef<ComponentRef<typeof View> | null>(null);
+  const [hasScrolledDays, setHasScrolledDays] = useState(false);
+  const daysHintOpacity = useRef(new Animated.Value(1)).current;
   const [successModalVisible, setSuccessModalVisible] = useState(false);
   const [errorModal, setErrorModal] = useState<{
     visible: boolean;
@@ -271,6 +307,8 @@ function NewEventContent({
       } else {
         setDate(getTomorrowDateString());
       }
+      setIsDatePickerVisible(false);
+      setHasScrolledDays(false);
 
       if (appoitmentData?.tipoAula) {
         setType(appoitmentData.tipoAula as NewEventPayload["type"]);
@@ -732,37 +770,107 @@ function NewEventContent({
 
   // Lista de próximos dias para seleção fácil de data
   // Mapeia índice do getDay() para o nome PT usado na API (igual ao MonthlyCalendar)
-  const WEEKDAY_PT_NAMES: Record<number, string> = {
-    0: 'domingo',
-    1: 'segunda',
-    2: 'terca',
-    3: 'quarta',
-    4: 'quinta',
-    5: 'sexta',
-    6: 'sabado',
-  };
-
   const upcomingDays = useMemo(() => {
     const days: { fullDate: string; dayNumber: number; weekDay: string; isDisabled: boolean }[] = [];
-    const base = new Date();
-    // Inicia a partir de amanhã devido à regra de 24h de antecedência
-    for (let i = 1; i <= 14; i++) {
-      const d = new Date(base.getTime() + i * 86400000);
+    const base = new Date(`${dayStripStartDate}T12:00:00`);
+    for (let i = 0; i < 30; i++) {
+      const d = new Date(base);
+      d.setDate(base.getDate() + i);
       const year = d.getFullYear();
       const month = String(d.getMonth() + 1).padStart(2, "0");
       const day = String(d.getDate()).padStart(2, "0");
-      const weekDay = d.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "");
+      const weekDay = d.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "").toUpperCase();
       const weekdayKey = WEEKDAY_PT_NAMES[d.getDay()];
       const isDisabled = disabledWeekdays.includes(weekdayKey);
       days.push({
         fullDate: `${year}-${month}-${day}`,
         dayNumber: d.getDate(),
-        weekDay: weekDay.toUpperCase(),
+        weekDay,
         isDisabled,
       });
     }
     return days;
-  }, [disabledWeekdays]);
+  }, [dayStripStartDate, disabledWeekdays]);
+
+  useEffect(() => {
+    const selectedIndex = upcomingDays.findIndex((item) => item.fullDate === date);
+    if (selectedIndex < 0) {
+      if (!date || date < getTomorrowDateString()) return;
+
+      const selectedDay = new Date(`${date}T12:00:00`);
+      if (Number.isNaN(selectedDay.getTime())) return;
+      selectedDay.setDate(selectedDay.getDate() - 14);
+      const tomorrow = new Date(`${getTomorrowDateString()}T12:00:00`);
+      if (selectedDay < tomorrow) selectedDay.setTime(tomorrow.getTime());
+      const startDate = `${selectedDay.getFullYear()}-${String(selectedDay.getMonth() + 1).padStart(2, "0")}-${String(selectedDay.getDate()).padStart(2, "0")}`;
+      setDayStripStartDate(startDate);
+      return;
+    }
+
+    const frame = requestAnimationFrame(() => {
+      dayStripScrollRef.current?.scrollTo({
+        x: Math.max(0, (selectedIndex - 2) * 66),
+        animated: true,
+      });
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [date, upcomingDays]);
+
+  useEffect(() => {
+    const animation = Animated.timing(daysHintOpacity, {
+      toValue: hasScrolledDays ? 0 : 1,
+      duration: hasScrolledDays ? 280 : 360,
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [daysHintOpacity, hasScrolledDays]);
+
+  const calendarMarkedDates = useMemo(() => {
+    const marked: Record<string, {
+      disabled?: boolean;
+      disableTouchEvent?: boolean;
+      selected?: boolean;
+      selectedColor?: string;
+      selectedTextColor?: string;
+    }> = {};
+    const tomorrow = new Date(`${getTomorrowDateString()}T12:00:00`);
+    for (let i = 0; i < 366; i++) {
+      const day = new Date(tomorrow);
+      day.setDate(tomorrow.getDate() + i);
+      const dateKey = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+      if (disabledWeekdays.includes(WEEKDAY_PT_NAMES[day.getDay()])) {
+        marked[dateKey] = { disabled: true, disableTouchEvent: true };
+      }
+    }
+    if (date) {
+      marked[date] = {
+        ...marked[date],
+        selected: true,
+        selectedColor: "#0f567f",
+        selectedTextColor: "#ffffff",
+      };
+    }
+    return marked;
+  }, [date, disabledWeekdays]);
+
+  const selectDate = useCallback((selectedDate: string) => {
+    setDate(selectedDate);
+    if (selectedDate !== date) {
+      setStartHour("");
+    }
+  }, [date]);
+
+  const handleCalendarDayPress = useCallback((day: { dateString: string }) => {
+    if (day.dateString < getTomorrowDateString()) return;
+
+    const selectedDay = new Date(`${day.dateString}T12:00:00`);
+    if (disabledWeekdays.includes(WEEKDAY_PT_NAMES[selectedDay.getDay()])) return;
+
+    selectDate(day.dateString);
+    setIsDatePickerVisible(false);
+  }, [disabledWeekdays, selectDate]);
 
   function selectAddress(savedAddress: SavedAddress) {
     setSelectedAddressId(savedAddress.id);
@@ -1157,53 +1265,103 @@ function NewEventContent({
             </ScrollView>
 
             <Text style={styles.sectionTitle}>Data da aula</Text>
-            <View style={styles.readonlyDate}>
+            <TouchableOpacity
+              style={styles.readonlyDate}
+              onPress={() => setIsDatePickerVisible(true)}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel={`Alterar data da aula. Data selecionada: ${formatDate(date)}`}
+            >
               <Text style={styles.readonlyDateText}>
                 {date ? formatDate(date) : "Selecione uma data"}
               </Text>
-            </View>
+              <Calendar size={18} color="#0f567f" />
+            </TouchableOpacity>
 
             {/* Seletor rápido de dias */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.daysRow}
-            >
-              {upcomingDays.map((item) => {
-                const isDaySelected = date === item.fullDate;
-                return (
-                  <Pressable
-                    key={item.fullDate}
-                    style={[
-                      styles.dayCard,
-                      isDaySelected && styles.dayCardSelected,
-                      item.isDisabled && styles.dayCardDisabled,
-                    ]}
-                    onPress={() => !item.isDisabled && setDate(item.fullDate)}
-                    disabled={item.isDisabled}
-                  >
-                    <Text
-                      style={[
-                        styles.dayWeekText,
-                        isDaySelected && styles.daySelectedText,
-                        item.isDisabled && styles.dayDisabledText,
-                      ]}
-                    >
-                      {item.weekDay}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.dayNumberText,
-                        isDaySelected && styles.daySelectedText,
-                        item.isDisabled && styles.dayDisabledText,
-                      ]}
-                    >
-                      {item.dayNumber}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
+            <View style={styles.daysScrollContainer}>
+              <BlurTargetView ref={daysBlurTargetRef} style={styles.daysBlurTarget}>
+                <ScrollView
+                  ref={dayStripScrollRef}
+                  horizontal
+                  showsHorizontalScrollIndicator
+                  contentContainerStyle={styles.daysRow}
+                  onScrollBeginDrag={() => setHasScrolledDays(true)}
+                  onScroll={(event) => {
+                    if (!hasScrolledDays && event.nativeEvent.contentOffset.x > 0) {
+                      setHasScrolledDays(true);
+                    }
+                  }}
+                  scrollEventThrottle={16}
+                >
+                  {upcomingDays.map((item) => {
+                    const isDaySelected = date === item.fullDate;
+                    return (
+                      <Pressable
+                        key={item.fullDate}
+                        style={[
+                          styles.dayCard,
+                          isDaySelected && styles.dayCardSelected,
+                          item.isDisabled && styles.dayCardDisabled,
+                        ]}
+                        onPress={() => !item.isDisabled && selectDate(item.fullDate)}
+                        disabled={item.isDisabled}
+                      >
+                        <Text
+                          style={[
+                            styles.dayWeekText,
+                            isDaySelected && styles.daySelectedText,
+                            item.isDisabled && styles.dayDisabledText,
+                          ]}
+                        >
+                          {item.weekDay}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.dayNumberText,
+                            isDaySelected && styles.daySelectedText,
+                            item.isDisabled && styles.dayDisabledText,
+                          ]}
+                        >
+                          {item.dayNumber}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </BlurTargetView>
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.daysArrowHint,
+                  {
+                    opacity: daysHintOpacity,
+                    transform: [{
+                      translateX: daysHintOpacity.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [10, 0],
+                      }),
+                    }],
+                  },
+                ]}
+              >
+                <BlurView
+                  blurTarget={daysBlurTargetRef}
+                  blurMethod="dimezisBlurViewSdk31Plus"
+                  intensity={20}
+                  tint="light"
+                  style={StyleSheet.absoluteFill}
+                />
+                <LinearGradient
+                  colors={["#f4f8fb", "rgba(244,248,251,0.72)", "rgba(244,248,251,0)"]}
+                  locations={[0, 0.55, 1]}
+                  start={{ x: 0, y: 0.5 }}
+                  end={{ x: 1, y: 0.5 }}
+                  style={StyleSheet.absoluteFill}
+                />
+                <ChevronRight size={24} color="#0f567f" strokeWidth={2.5} />
+              </Animated.View>
+            </View>
 
             <Text style={styles.sectionTitle}>Tipo de aula</Text>
             <View style={styles.options}>
@@ -1753,6 +1911,64 @@ function NewEventContent({
         {error ? <Text style={styles.error}>{error}</Text> : null}
       </ScrollView>
 
+      <Modal
+        visible={isDatePickerVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsDatePickerVisible(false)}
+      >
+        <View style={styles.datePickerOverlay}>
+          <Pressable
+            style={styles.datePickerBackdrop}
+            onPress={() => setIsDatePickerVisible(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Fechar calendário"
+          />
+          <View style={styles.datePickerDialog}>
+            <View style={styles.datePickerHeader}>
+              <View style={styles.datePickerTitleRow}>
+                <Calendar size={20} color="#0f567f" />
+                <Text style={styles.datePickerTitle}>Selecionar data</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setIsDatePickerVisible(false)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Fechar calendário"
+              >
+                <X size={20} color="#64748b" />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.datePickerSelectedDate}>
+              Data selecionada: {formatDate(date)}
+            </Text>
+            <CalendarView
+              current={date || getTomorrowDateString()}
+              minDate={getTomorrowDateString()}
+              markedDates={calendarMarkedDates}
+              onDayPress={handleCalendarDayPress}
+              disableAllTouchEventsForDisabledDays
+              enableSwipeMonths
+              theme={{
+                backgroundColor: "#ffffff",
+                calendarBackground: "#ffffff",
+                textSectionTitleColor: "#64748b",
+                selectedDayBackgroundColor: "#0f567f",
+                selectedDayTextColor: "#ffffff",
+                todayTextColor: "#f26430",
+                dayTextColor: "#173a52",
+                textDisabledColor: "#cbd5e1",
+                arrowColor: "#0f567f",
+                monthTextColor: "#173a52",
+                textDayFontWeight: "500",
+                textMonthFontWeight: "700",
+                textDayHeaderFontWeight: "600",
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
+
       {/* Modal de Sucesso */}
       <SuccessModal
         visible={successModalVisible}
@@ -2019,7 +2235,25 @@ const styles = StyleSheet.create({
   daysRow: {
     gap: 8,
     paddingVertical: 6,
+    paddingRight: 8,
     marginBottom: 8,
+  },
+  daysScrollContainer: {
+    position: "relative",
+  },
+  daysBlurTarget: {
+    width: "100%",
+  },
+  daysArrowHint: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 8,
+    width: 64,
+    alignItems: "flex-end",
+    justifyContent: "center",
+    overflow: "hidden",
+    paddingRight: 6,
   },
   dayCard: {
     width: 60,
@@ -2061,13 +2295,54 @@ const styles = StyleSheet.create({
     borderColor: "#c8d9e5",
     borderRadius: 10,
     backgroundColor: "#e9eff3",
-    justifyContent: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: 12,
     marginBottom: 4,
   },
   readonlyDateText: {
     color: "#173a52",
     fontWeight: "700",
+  },
+  datePickerOverlay: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 16,
+  },
+  datePickerBackdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: "rgba(0, 0, 0, 0.45)",
+  },
+  datePickerDialog: {
+    width: "100%",
+    maxWidth: 400,
+    backgroundColor: "#ffffff",
+    borderRadius: 16,
+    padding: 18,
+    elevation: 8,
+  },
+  datePickerHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+  },
+  datePickerTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  datePickerTitle: {
+    color: "#173a52",
+    fontSize: 17,
+    fontWeight: "800",
+  },
+  datePickerSelectedDate: {
+    color: "#587386",
+    fontSize: 13,
+    marginBottom: 8,
   },
   options: {
     flexDirection: "row",
