@@ -14,19 +14,44 @@ type OverviewCardPackageStatusProps = {
   onPackages?: () => void;
 };
 
+function parseDateOnly(dateISO?: string) {
+  if (!dateISO) return null;
+
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateISO);
+  const parsed = dateOnlyMatch
+    ? new Date(Number(dateOnlyMatch[1]), Number(dateOnlyMatch[2]) - 1, Number(dateOnlyMatch[3]))
+    : new Date(dateISO);
+
+  if (Number.isNaN(parsed.getTime())) return null;
+  if (
+    dateOnlyMatch &&
+    (parsed.getFullYear() !== Number(dateOnlyMatch[1]) ||
+      parsed.getMonth() !== Number(dateOnlyMatch[2]) - 1 ||
+      parsed.getDate() !== Number(dateOnlyMatch[3]))
+  ) {
+    return null;
+  }
+
+  return parsed;
+}
+
+function getDateOrdinal(date: Date) {
+  return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000);
+}
+
 function getRemainingDays(dateISO: string) {
-  const expiration = new Date(dateISO).getTime();
-  if (Number.isNaN(expiration)) return 0;
-  return Math.max(0, Math.floor((expiration - Date.now()) / 86400000));
+  const expiration = parseDateOnly(dateISO);
+  if (!expiration) return 0;
+  return Math.max(0, getDateOrdinal(expiration) - getDateOrdinal(new Date()));
 }
 
 function getProgress(dateISO: string) {
-  const expiration = new Date(dateISO).getTime();
-  if (Number.isNaN(expiration)) return 0;
+  const expiration = parseDateOnly(dateISO);
+  if (!expiration) return 0;
 
-  const yearStart = new Date(dateISO);
+  const yearStart = new Date(expiration);
   yearStart.setFullYear(yearStart.getFullYear() - 1);
-  const totalDays = Math.floor((expiration - yearStart.getTime()) / 86400000);
+  const totalDays = getDateOrdinal(expiration) - getDateOrdinal(yearStart);
   const remainingDays = getRemainingDays(dateISO);
 
   if (totalDays <= 0) return 0;
@@ -34,12 +59,13 @@ function getProgress(dateISO: string) {
 }
 
 function formatExpirationDate(dateISO?: string) {
-  if (!dateISO || Number.isNaN(new Date(dateISO).getTime())) return "N/A";
+  const expiration = parseDateOnly(dateISO);
+  if (!expiration) return "N/A";
   return new Intl.DateTimeFormat("pt-BR", {
     day: "2-digit",
     month: "2-digit",
     year: "2-digit",
-  }).format(new Date(dateISO));
+  }).format(expiration);
 }
 
 export default function OverviewCardPackageStatus({
