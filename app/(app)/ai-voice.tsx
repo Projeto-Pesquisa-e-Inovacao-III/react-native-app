@@ -8,7 +8,7 @@ import {
   Platform,
 } from "react-native";
 import { useRouter } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Mic, X, Sparkles, RefreshCw } from "lucide-react-native";
 import ErrorModal from "../../src/components/modals/ErrorModal";
 import {
@@ -466,12 +466,13 @@ const AiVoiceUI = memo(function AiVoiceUI({
   onContinue,
 }: AiVoiceUIProps) {
   return (
-    <View
+    <SafeAreaView
+      edges={["bottom"]}
       style={[
         styles.container,
         {
           paddingTop: Math.max(insets.top, 24),
-          paddingBottom: Math.max(insets.bottom, 24),
+          paddingBottom: Platform.OS === "web" ? 24 : 12,
         },
       ]}
     >
@@ -616,7 +617,7 @@ const AiVoiceUI = memo(function AiVoiceUI({
           </TouchableOpacity>
         )}
       </View>
-    </View>
+    </SafeAreaView>
   );
 });
 
