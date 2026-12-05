@@ -133,13 +133,34 @@ export default function ScheduleDetailsScreen() {
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const { roles, isAuthenticated } = useAuth();
-  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { id, returnTo } = useLocalSearchParams<{
+    id?: string;
+    returnTo?: string;
+  }>();
 
   const appointmentId = Number(Array.isArray(id) ? id[0] : id);
 
   const isPersonal = roles?.includes("personal");
   const isAdmin = roles?.includes("admin");
   const isAluno = !isPersonal && !isAdmin;
+
+  const handleBack = useCallback(() => {
+    if (returnTo === "home") {
+      router.replace("/(app)/(tabs)");
+      return;
+    }
+
+    if (router.canGoBack()) {
+      router.back();
+      return;
+    }
+
+    router.replace(
+      isPersonal || isAdmin
+        ? "/(app)/(tabs)/personal-schedule"
+        : "/(app)/(tabs)/schedule",
+    );
+  }, [isAdmin, isPersonal, returnTo, router]);
 
   const [openModal, setOpenModal] = useState<ModalType>(null);
   const [modalTargetId, setModalTargetId] = useState<number>(0);
@@ -190,6 +211,7 @@ export default function ScheduleDetailsScreen() {
     data: resumosData,
     isLoading: isLoadingResumos,
     isFetching: isFetchingResumos,
+    isError: isResumosError,
   } = useQuery({
     queryKey: queryKeys.appointmentResumes(alunoId),
     queryFn: () => getAppointmentResumes(alunoId!, 0, 3),
@@ -198,6 +220,23 @@ export default function ScheduleDetailsScreen() {
   });
 
   const last3Appointments: any[] = resumosData?.data?.content ?? [];
+  const hasCompletedAppointments = last3Appointments.length > 0;
+  const canCheckStudentHistory =
+    typeof alunoId === "number" && Number.isInteger(alunoId) && alunoId > 0;
+  const isCheckingCompletedAppointments =
+    canCheckStudentHistory &&
+    (isLoadingResumos || (isFetchingResumos && !hasCompletedAppointments));
+  const isMissingCompletedAppointment =
+    canCheckStudentHistory &&
+    !isCheckingCompletedAppointments &&
+    !isResumosError &&
+    !hasCompletedAppointments;
+  const isAiPanelUnavailable =
+    !canCheckStudentHistory ||
+    isCheckingCompletedAppointments ||
+    (isResumosError && !hasCompletedAppointments) ||
+    !hasCompletedAppointments ||
+    appointmentData?.status !== "APROVADO";
   const displayName = isAluno
     ? appointmentData?.personal?.nome
     : appointmentData?.aluno?.nome || appointmentData?.nome;
@@ -250,8 +289,53 @@ export default function ScheduleDetailsScreen() {
   }, [aiRecommendationQuery]);
 
   const openAiPanel = useCallback(() => {
+    if (!canCheckStudentHistory) {
+      setSuccessModalInfo({
+        title: "Não foi possível identificar o aluno",
+        content:
+          "Não foi possível verificar o histórico de agendamentos deste aluno.",
+      });
+      setOpenModal("error");
+      return;
+    }
+
+    if (isResumosError && !hasCompletedAppointments) {
+      setSuccessModalInfo({
+        title: "Não foi possível verificar",
+        content:
+          "Não foi possível consultar os agendamentos concluídos do aluno. Tente novamente.",
+      });
+      setOpenModal("error");
+      return;
+    }
+
+    if (!hasCompletedAppointments) {
+      setSuccessModalInfo({
+        title: "Requisito para recomendações",
+        content:
+          "O aluno precisa ter concluído ao menos um agendamento para liberar as recomendações de treino com IA.",
+      });
+      setOpenModal("error");
+      return;
+    }
+
+    if (appointmentData?.status !== "APROVADO") {
+      setSuccessModalInfo({
+        title: "Agendamento pendente",
+        content:
+          "As recomendações de treino com IA ficam disponíveis após a aprovação deste agendamento.",
+      });
+      setOpenModal("error");
+      return;
+    }
+
     setAiPanelOpen(true);
-  }, []);
+  }, [
+    appointmentData?.status,
+    canCheckStudentHistory,
+    hasCompletedAppointments,
+    isResumosError,
+  ]);
 
   // Condição para liberação dos botões de conclusão/ausência pelo personal (a partir do dia da aula)
   const buttonsActionsCondition = useMemo(() => {
@@ -507,7 +591,7 @@ export default function ScheduleDetailsScreen() {
       <View style={styles.topHeader}>
         <TouchableOpacity
           style={styles.backButton}
-          onPress={() => router.back()}
+          onPress={handleBack}
           activeOpacity={0.7}
         >
           <ArrowLeft size={22} color="#0F1E2E" />
@@ -650,22 +734,23 @@ export default function ScheduleDetailsScreen() {
               <TouchableOpacity
                 style={[
                   styles.aiBannerCard,
-                  appointmentData.status !== "APROVADO" &&
-                    styles.aiBannerCardDisabled,
+                  isAiPanelUnavailable && styles.aiBannerCardDisabled,
                 ]}
                 onPress={openAiPanel}
-                disabled={appointmentData.status !== "APROVADO"}
+                disabled={isCheckingCompletedAppointments}
                 accessibilityRole="button"
-                accessibilityState={{
-                  disabled: appointmentData.status !== "APROVADO",
-                }}
+                accessibilityState={{ disabled: isCheckingCompletedAppointments }}
+                accessibilityHint={
+                  isAiPanelUnavailable
+                    ? "Toque para saber o que falta para liberar as recomendações."
+                    : undefined
+                }
                 activeOpacity={0.85}
               >
                 <View
                   style={[
                     styles.aiBannerIcon,
-                    appointmentData.status !== "APROVADO" &&
-                      styles.aiBannerIconDisabled,
+                    isAiPanelUnavailable && styles.aiBannerIconDisabled,
                   ]}
                 >
                   <Sparkles size={20} color="#FFFFFF" />
@@ -674,8 +759,7 @@ export default function ScheduleDetailsScreen() {
                   <Text
                     style={[
                       styles.aiBannerTitle,
-                      appointmentData.status !== "APROVADO" &&
-                        styles.aiBannerTextDisabled,
+                      isAiPanelUnavailable && styles.aiBannerTextDisabled,
                     ]}
                   >
                     Treino personalizado com IA
@@ -683,13 +767,22 @@ export default function ScheduleDetailsScreen() {
                   <Text
                     style={[
                       styles.aiBannerSub,
-                      appointmentData.status !== "APROVADO" &&
-                        styles.aiBannerTextDisabled,
+                      isAiPanelUnavailable && styles.aiBannerTextDisabled,
+                      isMissingCompletedAppointment &&
+                        styles.aiBannerRequirementText,
                     ]}
                   >
-                    {appointmentData.status === "APROVADO"
-                      ? "Gerar ou consultar recomendações para este aluno"
-                      : "Disponível após aprovar este agendamento"}
+                    {!canCheckStudentHistory
+                      ? "Não foi possível identificar o aluno"
+                      : isCheckingCompletedAppointments
+                      ? "Verificando agendamentos concluídos..."
+                      : isResumosError && !hasCompletedAppointments
+                        ? "Não foi possível verificar os agendamentos concluídos"
+                        : !hasCompletedAppointments
+                          ? "O aluno precisa ter concluído ao menos um agendamento"
+                          : appointmentData.status === "APROVADO"
+                            ? "Gerar ou consultar recomendações para este aluno"
+                            : "Disponível após aprovar este agendamento"}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -1268,6 +1361,9 @@ const styles = StyleSheet.create({
   },
   aiBannerTextDisabled: {
     color: "#94A3B8",
+  },
+  aiBannerRequirementText: {
+    color: "#DC2626",
   },
   mapCardHeader: {
     flexDirection: "row",

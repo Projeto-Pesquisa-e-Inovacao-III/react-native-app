@@ -32,7 +32,8 @@ export const queryKeys = {
   scheduleKpis: ['scheduleKpis'] as const,
   scheduleHistoryPrefix: ['scheduleHistoryPaginated'] as const,
   appointmentDetailsPrefix: ['appointmentDetails'] as const,
-  appointmentDetails: (appointmentId: number) => ['appointmentDetails', appointmentId] as const,
+  appointmentDetails: (appointmentId: number) =>
+    ['appointmentDetails', 'data', appointmentId] as const,
   appointmentResumesPrefix: ['appointmentResumes'] as const,
   appointmentResumes: (alunoId: number | undefined) => ['appointmentResumes', alunoId] as const,
   trainingRecommendation: (appointmentId: number) => ['trainingRecommendation', appointmentId] as const,

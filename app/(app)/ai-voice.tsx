@@ -8,7 +8,7 @@ import {
   Platform,
 } from "react-native";
 import { useRouter } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Mic, X, Sparkles, RefreshCw } from "lucide-react-native";
 import ErrorModal from "../../src/components/modals/ErrorModal";
 import {
@@ -74,6 +74,7 @@ const WaveformBar = memo(function WaveformBar({
 });
 
 const BAR_BASE_HEIGHTS = [28, 44, 60, 36, 52, 40, 24];
+const ANDROID_SILENCE_TIMEOUT_MS = 2_000;
 
 export default function AiVoiceScreen() {
   const router = useRouter();
@@ -100,6 +101,8 @@ export default function AiVoiceScreen() {
   const isCancellingRef = useRef(false);
   const isStartingRef = useRef(false);
   const isRecognitionActiveRef = useRef(false);
+  const finalizedTranscriptionRef = useRef("");
+  const displayedTranscriptionRef = useRef("");
 
   const animateWaveform = useCallback(
     (toValue: number, active: boolean) => {
@@ -138,16 +141,25 @@ export default function AiVoiceScreen() {
     isStartingRef.current = false;
     setIsRecording(false);
     setIsProcessing(false);
+    if (displayedTranscriptionRef.current) {
+      setHasFinalTranscription(true);
+    }
   });
 
   useSpeechRecognitionEvent('result', (event) => {
-    const best = event.results[0]?.transcript;
-    if (best) {
-      setTranscriptionText(best);
-      if (event.isFinal) {
-        setHasFinalTranscription(true);
-        setIsProcessing(false);
-      }
+    const best = event.results[0]?.transcript?.trim();
+    if (!best) return;
+
+    const transcript = [finalizedTranscriptionRef.current, best]
+      .filter(Boolean)
+      .join(" ");
+    displayedTranscriptionRef.current = transcript;
+    setTranscriptionText(transcript);
+
+    if (event.isFinal) {
+      finalizedTranscriptionRef.current = transcript;
+      setHasFinalTranscription(true);
+      setIsProcessing(false);
     }
   });
 
@@ -172,6 +184,13 @@ export default function AiVoiceScreen() {
 
     const message = messages[event.error] ?? 'Erro desconhecido ao transcrever áudio.';
     if (event.error === 'no-speech') {
+      const transcript = displayedTranscriptionRef.current;
+      if (transcript) {
+        setTranscriptionText(transcript);
+        setHasFinalTranscription(true);
+        return;
+      }
+
       setTranscriptionText(null);
       setHasFinalTranscription(false);
       console.warn('Speech recognition did not detect speech:', event.message);
@@ -203,8 +222,10 @@ export default function AiVoiceScreen() {
 
   useSpeechRecognitionEvent('nomatch', () => {
     setIsProcessing(false);
-    setTranscriptionText(null);
-    setHasFinalTranscription(false);
+    if (!displayedTranscriptionRef.current) {
+      setTranscriptionText(null);
+      setHasFinalTranscription(false);
+    }
   });
 
   useSpeechRecognitionEvent('volumechange', (event) => {
@@ -234,12 +255,25 @@ export default function AiVoiceScreen() {
     isCancellingRef.current = false;
     setTranscriptionText(null);
     setHasFinalTranscription(false);
+    finalizedTranscriptionRef.current = "";
+    displayedTranscriptionRef.current = "";
     setIsProcessing(false);
 
     try {
       const options = {
         lang: 'pt-BR',
         interimResults: true,
+        continuous: Platform.OS === "ios",
+        ...(Platform.OS === "android"
+          ? {
+              androidIntentOptions: {
+                EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS:
+                  ANDROID_SILENCE_TIMEOUT_MS,
+                EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS:
+                  ANDROID_SILENCE_TIMEOUT_MS,
+              },
+            }
+          : {}),
         iosVoiceProcessingEnabled: true,
         volumeChangeEventOptions: {
           enabled: true,
@@ -311,6 +345,8 @@ export default function AiVoiceScreen() {
     setIsRecording(false);
     setTranscriptionText(null);
     setHasFinalTranscription(false);
+    finalizedTranscriptionRef.current = "";
+    displayedTranscriptionRef.current = "";
     ExpoSpeechRecognitionModule.abort();
     router.back();
   }, [router]);
@@ -430,12 +466,13 @@ const AiVoiceUI = memo(function AiVoiceUI({
   onContinue,
 }: AiVoiceUIProps) {
   return (
-    <View
+    <SafeAreaView
+      edges={["bottom"]}
       style={[
         styles.container,
         {
           paddingTop: Math.max(insets.top, 24),
-          paddingBottom: Math.max(insets.bottom, 24),
+          paddingBottom: Platform.OS === "web" ? 24 : 12,
         },
       ]}
     >
@@ -476,7 +513,7 @@ const AiVoiceUI = memo(function AiVoiceUI({
             : isTranscribing
             ? 'Aguardando a transcrição do áudio.'
             : isRecording
-              ? "Fale livremente o que deseja agendar (ex: dia, horário ou modalidade)."
+              ? 'Fale livremente o que deseja agendar (ex: dia, horário ou modalidade). Toque em "Parar e transcrever" quando terminar.'
               : transcriptionText
                 ? "Confira o texto transcrito ou grave novamente se desejar."
                 : "Toque no microfone para iniciar a gravação."}
@@ -580,7 +617,7 @@ const AiVoiceUI = memo(function AiVoiceUI({
           </TouchableOpacity>
         )}
       </View>
-    </View>
+    </SafeAreaView>
   );
 });
 

@@ -427,10 +427,10 @@ export default function ScheduleScreen() {
           try {
             const detailRes = await queryClient.fetchQuery({
               queryKey: queryKeys.appointmentDetails(id),
-              queryFn: () => findAppointmentById(id),
+              queryFn: async () => (await findAppointmentById(id)).data,
               staleTime: 60_000,
             });
-            const mapped = normalizeStudentAppointment(detailRes.data);
+            const mapped = normalizeStudentAppointment(detailRes);
             return mapped ?? mapApiAppointment({ agendamentoId: id, data: item.data, status: item.status ?? 'PENDENTE' });
           } catch {
             return mapApiAppointment({ agendamentoId: id, data: item.data, status: item.status ?? 'PENDENTE' });
