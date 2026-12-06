@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen } from "@testing-library/react-native";
 import OverviewCardPackageStatus from "../OverviewCardPackageStatus";
 
 const originalTimezone = process.env.TZ;
@@ -28,5 +28,21 @@ describe("OverviewCardPackageStatus", () => {
 
     expect(screen.getByText("Expira em 04/12/26")).toBeOnTheScreen();
     expect(screen.getByText("0 dias")).toBeOnTheScreen();
+  });
+
+  it("apresenta o estado sem plano e só mostra a ação quando há navegação disponível", async () => {
+    const onPackages = jest.fn();
+    await render(<OverviewCardPackageStatus />);
+
+    expect(screen.getByText("Nenhum plano ativo")).toBeOnTheScreen();
+    expect(
+      screen.getByText("Escolha um plano para liberar agendamentos e acompanhar suas aulas."),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText("Ver planos")).not.toBeOnTheScreen();
+
+    await render(<OverviewCardPackageStatus onPackages={onPackages} />);
+    await fireEvent.press(screen.getByRole("button", { name: "Ver planos" }));
+
+    expect(onPackages).toHaveBeenCalledTimes(1);
   });
 });

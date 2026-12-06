@@ -201,6 +201,13 @@ export default function SetAvailabilityScreen() {
 
   async function verifyIfHasSchedules(day: string, page = 0, size = 3) {
     const response = await verifySchedules(day, page, size);
+    if (response.status === 204) {
+      return {
+        content: [],
+        pagination: { number: page, size, totalElements: 0, totalPages: 0 },
+      };
+    }
+
     return {
       content: response.data.content as SchedulesPageItem[],
       pagination: response.data.page as PaginationInfo,
