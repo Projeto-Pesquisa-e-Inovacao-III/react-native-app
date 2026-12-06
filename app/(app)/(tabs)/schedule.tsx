@@ -577,7 +577,12 @@ export default function ScheduleScreen() {
         title: 'Sucesso',
         content: 'Agendamento aprovado com sucesso!',
       });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.overview });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.overview }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.appointmentDetails(id),
+        }),
+      ]);
     } catch {
       setErrorModalInfo({
         title: 'Erro',

@@ -9,6 +9,7 @@ import {
 } from "../../../../src/constants/schedule";
 import { useAuth } from "../../../../src/contexts/AuthContext";
 import { useNotifications } from "../../../../src/contexts/NotificationContext";
+import { queryKeys } from "../../../../src/constants/queryKeys";
 
 jest.mock("../../../../src/constants/schedule", () => ({
   findPersonalRequests: jest.fn(), getScheduleData: jest.fn(),
@@ -44,12 +45,13 @@ const appointment = {
   tipoAula: "PRESENCIAL", dataInicio: "2026-10-10T10:00:00", dataFim: "2026-10-10T11:00:00",
   endereco: { cep: { logradouro: "Rua A", bairro: "Centro", localidade: "SP" }, numero: "1" },
 };
+let testQueryClient;
 const renderScreen = () => {
-  const client = new QueryClient({
+  testQueryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
   return render(
-    <QueryClientProvider client={client}>
+    <QueryClientProvider client={testQueryClient}>
       <RequestsScreen />
     </QueryClientProvider>
   );
@@ -85,6 +87,18 @@ describe("RequestsScreen", () => {
     await fireEvent.press(await screen.findByText("Aceitar"));
     await fireEvent.press(await screen.findByText("Confirmar solicitação"));
     await waitFor(() => expect(acceptUserAppointment).toHaveBeenCalledWith(7));
+  });
+  it("invalida os detalhes do agendamento após aceitar a solicitação", async () => {
+    const detailsKey = queryKeys.appointmentDetails(7);
+    testQueryClient.setQueryDefaults(detailsKey, { gcTime: 60_000 });
+    testQueryClient.setQueryData(detailsKey, appointment);
+
+    await fireEvent.press(await screen.findByText("Aceitar"));
+    await fireEvent.press(await screen.findByText("Confirmar solicitação"));
+
+    await waitFor(() =>
+      expect(testQueryClient.getQueryState(detailsKey)?.isInvalidated).toBe(true),
+    );
   });
   it("aplica debounce na busca por nome sem refazer chamada de KPIs", async () => {
     const initialListCalls = findPersonalRequests.mock.calls.length;
