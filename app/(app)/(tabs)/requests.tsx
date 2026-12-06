@@ -596,9 +596,14 @@ export default function CheckScheduleScreen() {
 
   const handleAcceptConfirm = useCallback(async () => {
     await acceptUserAppointment(selectedId);
-    await invalidateRelatedQueries();
+    await Promise.all([
+      invalidateRelatedQueries(),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.appointmentDetails(selectedId),
+      }),
+    ]);
     setSuccessInfo({ title: 'Agendamento Aceito', content: 'O agendamento foi aceito com sucesso.' });
-  }, [selectedId, invalidateRelatedQueries]);
+  }, [selectedId, invalidateRelatedQueries, queryClient]);
 
   const handleDeclineConfirm = useCallback(async () => {
     await refuseAppointment(selectedId);
@@ -974,6 +979,7 @@ export default function CheckScheduleScreen() {
           title="Aceitar Agendamento"
           content="Tem certeza que deseja aceitar este agendamento?"
           confirmText="Aceitar agendamento"
+          confirmColor="#16A34A"
           onConfirm={handleAcceptConfirm}
           onClose={closeModal}
         />

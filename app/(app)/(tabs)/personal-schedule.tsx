@@ -299,7 +299,12 @@ export default function PersonalWeeklyScheduleScreen() {
         title: "Agendamento Aprovado",
         content: "O agendamento foi aprovado com sucesso.",
       });
-      await invalidateWeeklyAndOverview();
+      await Promise.all([
+        invalidateWeeklyAndOverview(),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.appointmentDetails(id),
+        }),
+      ]);
     } catch (err: any) {
       setErrorInfo({
         title: "Erro ao aceitar",
