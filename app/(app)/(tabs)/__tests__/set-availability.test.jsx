@@ -98,6 +98,22 @@ const completeSchedule = [
     tipo: "RESTRITO",
     ativo: true,
   },
+  {
+    id: "work-thursday",
+    diaSemana: "QUINTA",
+    horaInicio: "08:00",
+    horaFim: "12:00",
+    tipo: "DISPONIVEL",
+    ativo: true,
+  },
+  {
+    id: "break-thursday",
+    diaSemana: "QUINTA",
+    horaInicio: "13:00",
+    horaFim: "18:00",
+    tipo: "RESTRITO",
+    ativo: true,
+  },
 ];
 
 function renderScreen(schedule = completeSchedule) {
@@ -144,8 +160,21 @@ describe("SetAvailabilityScreen", () => {
   it("deve exibir os controles e horários quando as consultas retornam dados", () => {
     expect(screen.getByText("Intervalo pós agendamentos")).toBeOnTheScreen();
     expect(screen.getByText("Segunda-feira")).toBeOnTheScreen();
+    expect(screen.getByText("Quinta-feira")).toBeOnTheScreen();
     expect(screen.getByText("Aplicar a todos")).toBeOnTheScreen();
     expect(screen.getByText("Salvar Alterações")).toBeOnTheScreen();
+  });
+
+  it("deve permitir desabilitar quinta-feira quando a API retorna 204 sem agendamentos", async () => {
+    verifySchedules.mockResolvedValueOnce({ status: 204 });
+
+    await fireEvent(screen.getAllByRole("switch")[4], "valueChange", false);
+
+    await waitFor(() => {
+      expect(verifySchedules).toHaveBeenCalledWith("QUINTA", 0, 3);
+    });
+    expect(screen.queryByText("Erro ao verificar agendamentos")).toBeNull();
+    expect(screen.getByText("Alterações feitas! Não esqueça de salvar")).toBeOnTheScreen();
   });
 
   it("deve informar que não há horários quando um dia possui lista vazia", async () => {
