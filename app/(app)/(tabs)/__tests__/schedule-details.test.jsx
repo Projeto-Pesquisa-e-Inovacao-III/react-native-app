@@ -113,6 +113,7 @@ describe("ScheduleDetailsScreen", () => {
     it("renderiza dados do agendamento", async () => { expect(await screen.findByText("João")).toBeOnTheScreen(); expect(screen.getByText("09:00 - 10:00")).toBeOnTheScreen(); expect(screen.getByText("Marcado")).toBeOnTheScreen(); });
 
     it("busca a recomendação personalizada ao abrir o painel de IA", async () => {
+      await screen.findByText("Gerar ou consultar recomendações para este aluno");
       await fireEvent.press(await screen.findByText("Treino personalizado com IA"));
 
       await waitFor(() =>
