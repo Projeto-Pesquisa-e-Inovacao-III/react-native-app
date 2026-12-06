@@ -15,6 +15,7 @@ type Props = {
   onConfirm: () => void | Promise<void>;
   onClose: () => void;
   isDestructive?: boolean;
+  confirmColor?: string;
 };
 
 export default function ConfirmModal(props: Props) {
@@ -29,6 +30,7 @@ function ConfirmModalContent({
   onConfirm,
   onClose,
   isDestructive = false,
+  confirmColor,
 }: Props) {
   const [countdown, setCountdown] = useState(2);
   const [loading, setLoading] = useState(false);
@@ -89,6 +91,7 @@ function ConfirmModalContent({
               style={[
                 styles.confirmBtn,
                 isDestructive && styles.confirmBtnDestructive,
+                confirmColor ? { backgroundColor: confirmColor } : undefined,
                 (countdown > 0 || loading) && styles.confirmBtnDisabled,
               ]}
               onPress={handleConfirm}

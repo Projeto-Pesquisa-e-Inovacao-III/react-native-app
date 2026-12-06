@@ -974,6 +974,7 @@ export default function CheckScheduleScreen() {
           title="Aceitar Agendamento"
           content="Tem certeza que deseja aceitar este agendamento?"
           confirmText="Aceitar agendamento"
+          confirmColor="#16A34A"
           onConfirm={handleAcceptConfirm}
           onClose={closeModal}
         />
