@@ -10,6 +10,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import ConfirmModal from './ConfirmModal';
 
 import {
   getMuscleGroupsByCategory,
@@ -23,6 +24,11 @@ type Props = {
   onSubmit: (data: { resumo: string; grupoMuscular: string[] }) => void | Promise<void>;
 };
 
+type ConclusionData = {
+  resumo: string;
+  grupoMuscular: string[];
+};
+
 /** Remove diacritics for accent-insensitive filtering */
 function stripAccents(str: string): string {
   return str.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -34,6 +40,9 @@ export default function ConcludeAppointmentModal({ visible, onClose, onSubmit }:
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [confirmationVisible, setConfirmationVisible] = useState(false);
+  const [pendingConclusion, setPendingConclusion] =
+    useState<ConclusionData | null>(null);
 
   const categorizedGroups = useMemo(() => getMuscleGroupsByCategory(), []);
 
@@ -64,6 +73,8 @@ export default function ConcludeAppointmentModal({ visible, onClose, onSubmit }:
     setError('');
     setLoading(false);
     setSearchQuery('');
+    setConfirmationVisible(false);
+    setPendingConclusion(null);
   }
 
   function toggleMuscle(value: MuscleGroupKey) {
@@ -73,7 +84,7 @@ export default function ConcludeAppointmentModal({ visible, onClose, onSubmit }:
     );
   }
 
-  async function handleSubmit() {
+  function handleSubmit() {
     if (!resumo.trim()) {
       setError('O resumo é obrigatório.');
       return;
@@ -82,9 +93,19 @@ export default function ConcludeAppointmentModal({ visible, onClose, onSubmit }:
       setError('Selecione pelo menos um grupo muscular.');
       return;
     }
+    setPendingConclusion({
+      resumo: resumo.trim(),
+      grupoMuscular: selectedMuscles,
+    });
+    setConfirmationVisible(true);
+  }
+
+  async function handleConfirmSubmit() {
+    if (!pendingConclusion) return;
+
     setLoading(true);
     try {
-      await onSubmit({ resumo: resumo.trim(), grupoMuscular: selectedMuscles });
+      await onSubmit(pendingConclusion);
       reset();
       onClose();
     } catch {
@@ -94,107 +115,118 @@ export default function ConcludeAppointmentModal({ visible, onClose, onSubmit }:
   }
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={() => { reset(); onClose(); }}
-    >
-      <KeyboardAvoidingView
-        style={styles.overlay}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <>
+      <Modal
+        visible={visible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => { reset(); onClose(); }}
       >
-        <View style={styles.card}>
-          <Text style={styles.title}>Conclusão de Agendamento</Text>
+        <KeyboardAvoidingView
+          style={styles.overlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.card}>
+            <Text style={styles.title}>Conclusão de Agendamento</Text>
 
-          <ScrollView showsVerticalScrollIndicator={false}>
-            {/* Resumo */}
-            <Text style={styles.label}>
-              Resumo da Aula <Text style={styles.required}>*</Text>
-            </Text>
-            <TextInput
-              style={styles.textarea}
-              placeholder="Descreva brevemente como foi a aula, desempenho do aluno, etc."
-              placeholderTextColor="#9ca3af"
-              value={resumo}
-              onChangeText={(v) => { setResumo(v); setError(''); }}
-              multiline
-              numberOfLines={4}
-              maxLength={200}
-              textAlignVertical="top"
-            />
-            <Text style={styles.charCount}>{resumo.length}/200</Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {/* Resumo */}
+              <Text style={styles.label}>
+                Resumo da Aula <Text style={styles.required}>*</Text>
+              </Text>
+              <TextInput
+                style={styles.textarea}
+                placeholder="Descreva brevemente como foi a aula, desempenho do aluno, etc."
+                placeholderTextColor="#9ca3af"
+                value={resumo}
+                onChangeText={(v) => { setResumo(v); setError(''); }}
+                multiline
+                numberOfLines={4}
+                maxLength={200}
+                textAlignVertical="top"
+              />
+              <Text style={styles.charCount}>{resumo.length}/200</Text>
 
-            {/* Grupos musculares */}
-            <Text style={[styles.label, { marginTop: 16 }]}>
-              Grupos Musculares Trabalhados
-              {selectedMuscles.length > 0 ? (
-                <Text style={styles.selectedCount}>
-                  {` (${selectedMuscles.length} ${selectedMuscles.length === 1 ? 'selecionado' : 'selecionados'})`}
-                </Text>
-              ) : null}{' '}
-              <Text style={styles.required}>*</Text>
-            </Text>
+              {/* Grupos musculares */}
+              <Text style={[styles.label, { marginTop: 16 }]}>
+                Grupos Musculares Trabalhados
+                {selectedMuscles.length > 0 ? (
+                  <Text style={styles.selectedCount}>
+                    {` (${selectedMuscles.length} ${selectedMuscles.length === 1 ? 'selecionado' : 'selecionados'})`}
+                  </Text>
+                ) : null}{' '}
+                <Text style={styles.required}>*</Text>
+              </Text>
 
-            {/* Search field */}
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Buscar grupo muscular..."
-              placeholderTextColor="#9ca3af"
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              autoCorrect={false}
-            />
+              {/* Search field */}
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Buscar grupo muscular..."
+                placeholderTextColor="#9ca3af"
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                autoCorrect={false}
+              />
 
-            {filteredCategories.length === 0 ? (
-              <Text style={styles.noResults}>Nenhum grupo encontrado</Text>
-            ) : (
-              filteredCategories.map((cat) => (
-                <View key={cat.category} style={styles.categorySection}>
-                  <Text style={styles.categoryLabel}>{cat.categoryLabel}</Text>
-                  <View style={styles.muscleGrid}>
-                    {cat.groups.map((m) => {
-                      const selected = selectedMuscles.includes(m.value);
-                      return (
-                        <TouchableOpacity
-                          key={m.value}
-                          style={[styles.muscleChip, selected && styles.muscleChipSelected]}
-                          onPress={() => toggleMuscle(m.value)}
-                        >
-                          <Text style={[styles.muscleChipText, selected && styles.muscleChipTextSelected]}>
-                            {m.label}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
+              {filteredCategories.length === 0 ? (
+                <Text style={styles.noResults}>Nenhum grupo encontrado</Text>
+              ) : (
+                filteredCategories.map((cat) => (
+                  <View key={cat.category} style={styles.categorySection}>
+                    <Text style={styles.categoryLabel}>{cat.categoryLabel}</Text>
+                    <View style={styles.muscleGrid}>
+                      {cat.groups.map((m) => {
+                        const selected = selectedMuscles.includes(m.value);
+                        return (
+                          <TouchableOpacity
+                            key={m.value}
+                            style={[styles.muscleChip, selected && styles.muscleChipSelected]}
+                            onPress={() => toggleMuscle(m.value)}
+                          >
+                            <Text style={[styles.muscleChipText, selected && styles.muscleChipTextSelected]}>
+                              {m.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
                   </View>
-                </View>
-              ))
-            )}
+                ))
+              )}
 
-            {error ? <Text style={styles.error}>{error}</Text> : null}
-          </ScrollView>
+              {error ? <Text style={styles.error}>{error}</Text> : null}
+            </ScrollView>
 
-          {/* Buttons */}
-          <View style={styles.buttons}>
-            <TouchableOpacity
-              style={styles.cancelBtn}
-              onPress={() => { reset(); onClose(); }}
-              disabled={loading}
-            >
-              <Text style={styles.cancelText}>Cancelar</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.submitBtn, loading && styles.disabled]}
-              onPress={handleSubmit}
-              disabled={loading}
-            >
-              <Text style={styles.submitText}>{loading ? 'Salvando…' : 'Concluir'}</Text>
-            </TouchableOpacity>
+            {/* Buttons */}
+            <View style={styles.buttons}>
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={() => { reset(); onClose(); }}
+                disabled={loading}
+              >
+                <Text style={styles.cancelText}>Cancelar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.submitBtn, loading && styles.disabled]}
+                onPress={handleSubmit}
+                disabled={loading || confirmationVisible}
+              >
+                <Text style={styles.submitText}>{loading ? 'Salvando…' : 'Concluir'}</Text>
+              </TouchableOpacity>
+            </View>
           </View>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+        </KeyboardAvoidingView>
+      </Modal>
+      <ConfirmModal
+        visible={visible && confirmationVisible}
+        title="Concluir agendamento"
+        content="Tem certeza de que deseja concluir este agendamento?"
+        confirmText="Concluir agendamento"
+        confirmColor="#16A34A"
+        onConfirm={handleConfirmSubmit}
+        onClose={() => setConfirmationVisible(false)}
+      />
+    </>
   );
 }
 

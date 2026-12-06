@@ -1074,7 +1074,11 @@ export default function ScheduleDetailsScreen() {
       {openModal === "conclude" && (
         <ConcludeAppointmentModal
           visible={true}
-          onClose={() => setOpenModal(null)}
+          onClose={() =>
+            setOpenModal((current) =>
+              current === "conclude" ? null : current,
+            )
+          }
           onSubmit={(data) => handleConcludeAppointment(modalTargetId, data)}
         />
       )}

@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 import ConcludeAppointmentModal from '../ConcludeAppointmentModal';
 
@@ -47,42 +47,53 @@ describe('ConcludeAppointmentModal', () => {
     const onSubmit = jest.fn().mockResolvedValue(undefined);
     const onClose = jest.fn();
 
-    await render(
-      <ConcludeAppointmentModal
-        visible
-        onClose={onClose}
-        onSubmit={onSubmit}
-      />,
-    );
+    jest.useFakeTimers();
+    try {
+      await render(
+        <ConcludeAppointmentModal
+          visible
+          onClose={onClose}
+          onSubmit={onSubmit}
+        />,
+      );
 
-    await fireEvent.changeText(
-      screen.getByPlaceholderText('Descreva brevemente como foi a aula, desempenho do aluno, etc.'),
-      '  Ótima evolução no treino superior.  ',
-    );
+      await fireEvent.changeText(
+        screen.getByPlaceholderText('Descreva brevemente como foi a aula, desempenho do aluno, etc.'),
+        '  Ótima evolução no treino superior.  ',
+      );
 
-    // Select across categories
-    await fireEvent.press(screen.getByText('Peitoral superior'));
-    expect(screen.getByText(/\(1 selecionado\)/)).toBeOnTheScreen();
+      // Select across categories
+      await fireEvent.press(screen.getByText('Peitoral superior'));
+      expect(screen.getByText(/\(1 selecionado\)/)).toBeOnTheScreen();
 
-    await fireEvent.press(screen.getByText('Tríceps'));
-    expect(screen.getByText(/\(2 selecionados\)/)).toBeOnTheScreen();
+      await fireEvent.press(screen.getByText('Tríceps'));
+      expect(screen.getByText(/\(2 selecionados\)/)).toBeOnTheScreen();
 
-    await fireEvent.press(screen.getByText('Flexores do quadril'));
-    expect(screen.getByText(/\(3 selecionados\)/)).toBeOnTheScreen();
+      await fireEvent.press(screen.getByText('Flexores do quadril'));
+      expect(screen.getByText(/\(3 selecionados\)/)).toBeOnTheScreen();
 
-    // Deselect one
-    await fireEvent.press(screen.getByText('Tríceps'));
-    expect(screen.getByText(/\(2 selecionados\)/)).toBeOnTheScreen();
+      // Deselect one
+      await fireEvent.press(screen.getByText('Tríceps'));
+      expect(screen.getByText(/\(2 selecionados\)/)).toBeOnTheScreen();
 
-    await fireEvent.press(screen.getByText('Concluir'));
+      await fireEvent.press(screen.getByText('Concluir'));
+      expect(screen.getByText('Tem certeza de que deseja concluir este agendamento?')).toBeOnTheScreen();
+      expect(onSubmit).not.toHaveBeenCalled();
 
-    await waitFor(() => {
+      await act(async () => {
+        jest.advanceTimersByTime(2000);
+      });
+      const confirmButtons = screen.getAllByText('Concluir agendamento');
+      await fireEvent.press(confirmButtons[confirmButtons.length - 1]);
+
       expect(onSubmit).toHaveBeenCalledWith({
         resumo: 'Ótima evolução no treino superior.',
         grupoMuscular: ['UPPER_CHEST', 'HIP_FLEXORS'],
       });
       expect(onClose).toHaveBeenCalled();
-    });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('validates required summary and at least one muscle group', async () => {
