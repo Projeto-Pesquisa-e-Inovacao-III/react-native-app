@@ -730,7 +730,9 @@ export default function ScheduleDetailsScreen() {
               </View>
             </View>
 
-            {(isPersonal || isAdmin) && appointmentData && (
+            {(isPersonal || isAdmin) &&
+              appointmentData &&
+              appointmentData.status !== "PENDENTE_PERSONAL_CONCLUIR" && (
               <TouchableOpacity
                 style={[
                   styles.aiBannerCard,

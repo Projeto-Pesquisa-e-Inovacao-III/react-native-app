@@ -121,6 +121,18 @@ describe("ScheduleDetailsScreen", () => {
     });
   });
 
+  it("oculta o botão de treino quando o personal precisa concluir o agendamento", async () => {
+    findAppointmentById.mockResolvedValue({
+      data: { ...appointment, status: "PENDENTE_PERSONAL_CONCLUIR" },
+    });
+    appointmentAtCalendar.mockResolvedValue({ data: [] });
+    await renderScreen();
+
+    expect(
+      screen.queryByRole("button", { name: /Treino personalizado com IA/ }),
+    ).not.toBeOnTheScreen();
+  });
+
   it("explica o requisito quando o aluno não tem agendamentos concluídos", async () => {
     findAppointmentById.mockResolvedValue({ data: appointment });
     appointmentAtCalendar.mockResolvedValue({ data: [] });
